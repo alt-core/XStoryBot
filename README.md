@@ -193,6 +193,8 @@ JSONはプロセスの初回読込後にキャッシュします。Parameter Sto
 
 `AWS_REGION`、`XSBOT_AWS_STACK_NAME`、`XSBOT_AWS_ECR_REPOSITORY`、`XSBOT_AWS_ENVIRONMENT`、`XSBOT_AWS_SHEET_ID`、`XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER`、`XSBOT_AWS_ADMIN_AUTH_PARAMETER`、`XSBOT_AWS_RUNTIME_SECRETS_PARAMETER`を環境変数に設定し、下記の監視設定も選んで`./deploy_aws.sh`を実行します。通常のruntime秘密値そのものはスクリプトへ渡しません。Webchatを有効にする場合は、`XSBOT_WEBCHAT_ENABLED=true`、`XSBOT_WEBCHAT_SIGNING_KEY`、`XSBOT_WEBCHAT_SCENARIO_URI`も必要です。詳細は[Webchatガイド](./docs/webchat.md)を参照してください。
 
+AWSからGoogle Sheetsを読まない構成では、`XSBOT_AWS_SHEET_ID`と`XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER`を両方とも空文字にします。片方だけが空のときは、スクリプトがAWS操作より前に停止します。資格情報名を指定した場合は、イメージを作る前にParameter Storeにその名前のSecureStringがあるかを確かめ、なければ停止します。値は読みません。確かめるには`ssm:DescribeParameters`の権限が必要で、権限がないなどで確かめられないときは警告を表示して続けます。この構成ではクラウドに資格情報を置かず、ビルド用のroleにもSheetsの資格情報を読む権限を付けません。管理画面からはビルドできないため、[コマンドラインからシナリオをビルドする](#コマンドラインからシナリオをビルドする)の手順で手元からビルドします。
+
 #### アラームを選ぶ
 
 環境ごとの用途に合わせ、`XSBOT_AWS_ALARMS_ENABLED`を`true`か`false`で明示します。テンプレートの既定値は`false`です。デプロイ補助スクリプトは、未設定・不正ならAWS操作やイメージビルドより前に停止します。一度選んだ値は各環境のデプロイ設定へ保存してください。
@@ -243,7 +245,7 @@ Google Sheets 上でシナリオを作成します。
 
 ダッシュボードではユーザー名とパスワードによる認証が要求されます。管理者認証JSONは環境変数またはAWS Parameter Storeから設定してください。
 
-ダッシュボードにある「シナリオ修正の反映」のボタンを押すことで、Google Sheets からシナリオを読み込み、選択したクラウドプロバイダーのオブジェクトストレージ上に中間ファイルを生成します。
+ダッシュボードにある「シナリオ修正の反映」のボタンを押すことで、Google Sheets からシナリオを読み込み、選択したクラウドプロバイダーのオブジェクトストレージ上に中間ファイルを生成します。Google SheetsのIDを設定していない構成では、ボタンを押すとコマンドラインからビルドするよう処理結果に表示します。
 
 この時、build処理の対象となる画像等のリソースファイルも同じオブジェクトストレージ上にコピーされますので、安定したサービス提供が可能です。
 
@@ -256,6 +258,8 @@ python3 -m build_job --bot-name bot
 ```
 
 `--task-id`は省略するとUUIDを生成します。`--force`で再生成、`--skip-image`で画像の更新確認を省略できます。
+
+AWSにGoogle Sheetsの資格情報を置かない構成では、`SHEETS_ID`にSheetsのIDを、`SHEETS_SERVICE_ACCOUNT`に手元の鍵ファイルのパスを設定し、`XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER`は空にして実行します。鍵ファイルは、Git・Docker・Cloud Buildの対象から外してあるリポジトリ直下の`credentials/`か、リポジトリの外に置いてください。それ以外の場所に置くと、デプロイ時にイメージへ含まれるおそれがあります。
 
 成果物を設定済みの保存先へ書き、成功時に最新Scenario URIと公開世代を一緒に更新します。Webchatの追従方式は共通の確認間隔に従って反映し、固定方式は[Webchatの更新手順](./docs/webchat.md)で切り替えます。ローカルでの制作・検証には[ローカル開発CLI](./docs/local-development.md)を使えます。
 

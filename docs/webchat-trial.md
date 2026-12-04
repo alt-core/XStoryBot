@@ -49,7 +49,7 @@ python3 tools/export_webchat_trial.py \
 | v3の指定、リセット用の語 | `options.scenario_version: 3`、`options.reset_keyword` |
 | ビルド用plugin | `plugins.line`、必要に応じて`line.quick_reply`、`line.image_text`等 |
 | 開始・保存互換性 | `plugins.webchat`またはBotのwebchat paramsの`start_action`、`scenario_compatibility_epoch`。両方を指定する |
-| 話者・表示・媒体制限 | 同じwebchat paramsの`sender_icon_urls`、`alt_text`、`reply_fallback_message`、`media_origins` |
+| 話者・表示・媒体制限 | 同じwebchat paramsの[`default_sender`と`sender_icon_urls`](./webchat.md#既定の話者)、`alt_text`、`reply_fallback_message`、`media_origins` |
 | 定数の上書き | `plugins.webchat.constants`とBotのwebchat paramsの`constants`。Bot側を優先 |
 | 固定リッチメニュー | Bot直下の`richmenus`、`default_richmenu` |
 | LIFFページ | webchat paramsの`liff_apps`。連携先botは自分自身にする |

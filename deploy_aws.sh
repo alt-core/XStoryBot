@@ -3,14 +3,20 @@ set -eu
 
 # 共通runtime秘密値はParameter Store名だけを渡す。Webchat署名鍵だけは
 # Lambda versionへ固定するため、NoEcho parameterとしてdeploy時に注入する。
+# AWSからGoogle Sheetsを読まない構成では、Sheets IDと資格情報名を両方空にする。
 : "${AWS_REGION:?AWS_REGIONを設定してください}"
 : "${XSBOT_AWS_STACK_NAME:?XSBOT_AWS_STACK_NAMEを設定してください}"
 : "${XSBOT_AWS_ECR_REPOSITORY:?XSBOT_AWS_ECR_REPOSITORYを設定してください}"
 : "${XSBOT_AWS_ENVIRONMENT:?XSBOT_AWS_ENVIRONMENTを設定してください}"
-: "${XSBOT_AWS_SHEET_ID:?XSBOT_AWS_SHEET_IDを設定してください}"
-: "${XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER:?XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETERを設定してください}"
+: "${XSBOT_AWS_SHEET_ID?XSBOT_AWS_SHEET_IDを設定してください（Sheetsを読まない構成では空文字）}"
+: "${XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER?XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETERを設定してください（Sheetsを読まない構成では空文字）}"
 : "${XSBOT_AWS_ADMIN_AUTH_PARAMETER:?XSBOT_AWS_ADMIN_AUTH_PARAMETERを設定してください}"
 : "${XSBOT_AWS_RUNTIME_SECRETS_PARAMETER:?XSBOT_AWS_RUNTIME_SECRETS_PARAMETERを設定してください}"
+
+if [ "${XSBOT_AWS_SHEET_ID:+x}" != "${XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER:+x}" ]; then
+    echo "XSBOT_AWS_SHEET_IDとXSBOT_AWS_SHEETS_CREDENTIAL_PARAMETERは、両方を指定するか両方を空にしてください" >&2
+    exit 1
+fi
 
 # 監視の選択漏れで継続費用を意図せず発生させない。
 check_boolean() {
@@ -67,8 +73,9 @@ for command_name in aws docker sam; do
     fi
 done
 
+# Sheetsの資格情報名は、空のときだけ検査から外す。
 for parameter_name in \
-        "$XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER" \
+        ${XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER:+"$XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER"} \
         "$XSBOT_AWS_ADMIN_AUTH_PARAMETER" \
         "$XSBOT_AWS_RUNTIME_SECRETS_PARAMETER"; do
     case "$parameter_name" in
@@ -109,6 +116,31 @@ case "$image_tag" in
         ;;
 esac
 
+# 文字列で受け取る資格情報名の誤りを、image作成前に見つける。値は読まない。
+# JSON出力では、全ページをまとめた後に型を一度だけ取り出す。
+# 権限不足などで確かめられないときは、警告だけを出して続ける。
+if [ -n "$XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER" ]; then
+    if parameter_type=$(aws ssm describe-parameters \
+            --region "$AWS_REGION" \
+            --parameter-filters "Key=Name,Option=Equals,Values=$XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER" \
+            --query 'Parameters[0].Type' \
+            --output json); then
+        case "$parameter_type" in
+            '"SecureString"') ;;
+            ''|null)
+                echo "Parameter Storeに見つかりません: $XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER" >&2
+                exit 1
+                ;;
+            *)
+                echo "SecureStringで保存してください: $XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER" >&2
+                exit 1
+                ;;
+        esac
+    else
+        echo "警告: $XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER を確かめられませんでした（ssm:DescribeParametersの権限など）。確かめずに続けます" >&2
+    fi
+fi
+
 repository_uri=$(aws ecr describe-repositories \
     --region "$AWS_REGION" \
     --repository-names "$XSBOT_AWS_ECR_REPOSITORY" \
@@ -139,6 +171,7 @@ docker buildx build \
     "$script_directory"
 
 # ImageUriへ完成済みimageを渡すため、sam buildは実行しない。
+# SAMが空文字を認識できるよう、空を許す値は引用符も引数に含める。
 set -- sam deploy \
     --template-file "$template_file" \
     --stack-name "$XSBOT_AWS_STACK_NAME" \
@@ -152,12 +185,11 @@ set -- sam deploy \
         "ParameterKey=WebchatImageUri,ParameterValue=$image_uri" \
         "ParameterKey=EnvironmentName,ParameterValue=$XSBOT_AWS_ENVIRONMENT" \
         "ParameterKey=AlarmsEnabled,ParameterValue=$XSBOT_AWS_ALARMS_ENABLED" \
-        "ParameterKey=SheetId,ParameterValue=$XSBOT_AWS_SHEET_ID" \
-        "ParameterKey=GoogleSheetsCredentialParameterName,ParameterValue=$XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER" \
+        "ParameterKey=SheetId,ParameterValue=\"$XSBOT_AWS_SHEET_ID\"" \
+        "ParameterKey=GoogleSheetsCredentialParameterName,ParameterValue=\"$XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER\"" \
         "ParameterKey=AdminAuthParameterName,ParameterValue=$XSBOT_AWS_ADMIN_AUTH_PARAMETER" \
         "ParameterKey=RuntimeSecretsParameterName,ParameterValue=$XSBOT_AWS_RUNTIME_SECRETS_PARAMETER"
 
-# SAMが空文字を認識できるよう、空を許す値は引用符も引数に含める。
 if [ "${XSBOT_AWS_ALARM_EMAIL+x}" = x ]; then
     set -- "$@" \
         "ParameterKey=AlarmEmail,ParameterValue=\"$XSBOT_AWS_ALARM_EMAIL\""

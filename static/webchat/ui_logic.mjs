@@ -226,3 +226,161 @@ export const createVideoCompletionQueue = ({
 export function richmenuOpenState(stored, menu) {
   return stored?.id === menu.id && typeof stored.open === 'boolean' ? stored.open : menu.selected;
 }
+
+// 画像の拡大表示で、全体表示に対する「拡大」の倍率。
+export const IMAGE_ZOOM_SCALE = 2;
+
+// 拡大後のscroll位置。切替前に押した点が画像のどの割合(fraction)にあったかから、
+// 切替後も枠の同じ位置(view: 枠の端からの距離)に残る値を返す。範囲外はbrowserが丸める。
+export const anchoredScroll = ({ fraction, offset, size, view }) => (
+  offset + Math.min(1, Math.max(0, fraction)) * size - view
+);
+
+const ZOOM_KEY_STEPS = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+};
+const WHEEL_UNITS = [1, 40, 400];
+
+// 画像の拡大表示の「全体」と「拡大」を、押す・2本指・Ctrl＋ホイール・＋／−で切り替える。
+// 拡大中の移動は、指やマウスを動かした分だけ動かして離したら止める(慣性を付けない)。
+export const createImageZoomController = ({
+  apply,
+  getScroll,
+  setScroll,
+  isReady = () => true,
+  now = () => performance.now(),
+  quietMs = 350,
+  moveThreshold = 10,
+  wheelIntervalMs = 450,
+  pinchIn = 1.18,
+  pinchOut = 0.85,
+  keyStep = 40,
+}) => {
+  let level = 'fit';
+  let changedAt = now();
+  let press = null;
+  let pinch = null;
+  let wheelAt = -Infinity;
+
+  const set = (next, point = null) => {
+    if (next === level || !isReady()) return false;
+    level = next;
+    changedAt = now();
+    // 切替をまたいで移動を続けない。
+    if (press) press.canPan = false;
+    apply(next, point);
+    return true;
+  };
+  // 開いた直後・切り替えた直後の押しは数えない(ダブルタップの癖で2段変えない)。
+  const toggle = (point = null) => (
+    now() - changedAt >= quietMs && set(level === 'fit' ? 'zoom' : 'fit', point)
+  );
+  const pan = (dx, dy) => {
+    const { left, top, maxLeft, maxTop } = getScroll();
+    const target = {
+      left: Math.max(0, Math.min(maxLeft, left + dx)),
+      top: Math.max(0, Math.min(maxTop, top + dy)),
+    };
+    setScroll(target);
+    return target;
+  };
+  const gap = ([a, b]) => Math.hypot(a.x - b.x, a.y - b.y);
+  const midpoint = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+  return {
+    level: () => level,
+    toggle,
+    // 画像を押した。押してから動かした場合は押したことにしない。
+    pressImage: (point) => !press?.moved && toggle(point),
+    pressMoved: () => Boolean(press?.moved),
+
+    pointerDown({ pointerId, x, y, isPrimary = true, pointerType = 'mouse', button = 0 }) {
+      if (!isPrimary) {
+        // 2本目の指が触れたら移動をやめ、この押しも数えない。
+        if (press) {
+          press.moved = true;
+          press.canPan = false;
+        }
+        return;
+      }
+      const canPan = level === 'zoom' && (pointerType !== 'mouse' || button === 0);
+      press = { pointerId, x, y, moved: false, ended: false, canPan };
+    },
+    pointerMove({ pointerId, x, y }) {
+      if (!press || press.pointerId !== pointerId || press.ended) return false;
+      const dx = press.x - x;
+      const dy = press.y - y;
+      if (!press.moved) {
+        if (Math.hypot(dx, dy) <= moveThreshold) return false;
+        press.moved = true;
+      }
+      if (!press.canPan) return false;
+      // 端で止まったり枠が変わったりしても、今の表示位置から動かす。
+      const target = pan(dx, dy);
+      const actual = getScroll();
+      // 端を越えた分は除き、スクロール位置の丸めで失われた端数だけを繰り越す。
+      press.x = x + (target.left - actual.left);
+      press.y = y + (target.top - actual.top);
+      return true;
+    },
+    pointerEnd(pointerId) {
+      if (!press || press.pointerId !== pointerId || press.ended) return false;
+      const panned = press.moved && press.canPan;
+      press.ended = true;
+      press.canPan = false;
+      return panned;
+    },
+
+    // 2本指は、指の間隔が広がるか狭まったところで、1回の操作につき1段だけ切り替える。
+    touchStart(points) {
+      if (points.length >= 2 && !pinch) pinch = { gap: gap(points), done: false };
+    },
+    touchMove(points) {
+      if (points.length < 2) return false;
+      if (!pinch) pinch = { gap: gap(points), done: false };
+      if (!pinch.done && pinch.gap > 0) {
+        const scale = gap(points) / pinch.gap;
+        if (scale > pinchIn && level === 'fit') pinch.done = set('zoom', midpoint(points));
+        else if (scale < pinchOut && level === 'zoom') pinch.done = set('fit', midpoint(points));
+      }
+      // ページ全体の拡大へ渡さない。
+      return true;
+    },
+    touchEnd(remaining) {
+      if (remaining < 2) pinch = null;
+    },
+
+    // Ctrl＋ホイール(トラックパッドのピンチを含む)は、間をあけずに続く一連を1回の操作として1段切り替える。
+    // Ctrlなしのホイールは、拡大中だけ画像を動かす。
+    wheel({ ctrlKey, shiftKey = false, deltaX = 0, deltaY = 0, deltaMode = 0 }, point = null) {
+      if (ctrlKey) {
+        const fresh = now() - wheelAt >= wheelIntervalMs;
+        wheelAt = now();
+        if (fresh && deltaY !== 0) set(deltaY < 0 ? 'zoom' : 'fit', point);
+        return true;
+      }
+      if (level !== 'zoom') return false;
+      const unit = WHEEL_UNITS[deltaMode] ?? 1;
+      if (shiftKey && deltaX === 0) pan(deltaY * unit, 0);
+      else pan(deltaX * unit, deltaY * unit);
+      return true;
+    },
+
+    // ＋／−で切り替え、拡大中は矢印キーで動かす。ブラウザーの拡大(Ctrl等との組合せ)は奪わない。
+    key({ key, ctrlKey = false, metaKey = false, altKey = false }) {
+      if (ctrlKey || metaKey || altKey) return false;
+      if (key === '+' || key === '=') {
+        set('zoom');
+        return true;
+      }
+      if (key === '-') {
+        set('fit');
+        return true;
+      }
+      const step = ZOOM_KEY_STEPS[key];
+      if (!step || level !== 'zoom') return false;
+      pan(step[0] * keyStep, step[1] * keyStep);
+      return true;
+    },
+  };
+};

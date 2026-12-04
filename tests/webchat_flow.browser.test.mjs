@@ -128,6 +128,47 @@ async function runViewport(width, height) {
     await waitFor(() => zoom.open && zoom.querySelector('img')?.complete, '画像の拡大表示を開けません');
     assert(Math.abs(rect(zoom).width - rect(doc.querySelector('.chat')).width) <= 2,
       '画像の拡大表示がチャットの幅と一致しません');
+    // 拡大表示の画像は、押すと全体の2倍になり、押した点が枠の同じ位置に残る。
+    const zoomFrame = zoom.querySelector('.image-zoom');
+    const zoomImage = zoomFrame.querySelector('img');
+    assert(frame.contentWindow.getComputedStyle(zoomFrame).touchAction === 'none',
+      '拡大表示の指の操作がページへ渡ります');
+    const fit = rect(zoomImage);
+    const pressAt = { clientX: fit.left + fit.width * 0.25, clientY: fit.top + fit.height * 0.5 };
+    const pressImage = () => zoomImage.dispatchEvent(
+      new frame.contentWindow.MouseEvent('click', { bubbles: true, ...pressAt }));
+    await new Promise(resolve => setTimeout(resolve, 400));
+    pressImage();
+    const zoomed = rect(zoomImage);
+    assert(Math.abs(zoomed.width - fit.width * 2) <= 1 && Math.abs(zoomed.height - fit.height * 2) <= 1,
+      `画像を押しても2倍になりません: ${fit.width}→${zoomed.width}`);
+    assert(Math.abs((pressAt.clientX - zoomed.left) / zoomed.width - 0.25) <= 0.01,
+      '押した点が拡大後に同じ位置へ残りません');
+    assert(zoom.querySelector('.media-viewer-zoom').getAttribute('aria-pressed') === 'true',
+      '拡大ボタンの状態が変わりません');
+    pressImage();
+    assert(Math.abs(rect(zoomImage).width - zoomed.width) <= 1, '切り替えた直後の押しで戻りました');
+    // 画像を移動してから画面の縦横を変えても、倍率と見ていた箇所を保つ。
+    zoom.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    const viewedX = () => {
+      const box = rect(zoomFrame);
+      const image = rect(zoomImage);
+      return (box.left + box.width / 2 - image.left) / image.width;
+    };
+    const beforeResize = viewedX();
+    const twiceFit = () => {
+      const scale = Math.min(1, zoomFrame.clientWidth / zoomImage.naturalWidth,
+        zoomFrame.clientHeight / zoomImage.naturalHeight);
+      return Math.abs(rect(zoomImage).height - zoomImage.naturalHeight * scale * 2) <= 1;
+    };
+    for (const [w, h] of [[height, width], [width, height]]) {
+      frame.style.width = `${w}px`;
+      frame.style.height = `${h}px`;
+      await waitFor(() => frame.contentWindow.innerWidth === w
+        && frame.contentWindow.innerHeight === h && twiceFit(),
+      `画面を${w}×${h}に変えた後、拡大が全体表示の2倍になりません`);
+      assert(Math.abs(viewedX() - beforeResize) <= 0.01, '画面の縦横を変えると閲覧位置がずれます');
+    }
     doc.querySelector('#media-viewer-close').click();
     let child = await openLiff();
     const count = () => JSON.parse(JSON.parse(child.querySelector('#events').textContent)[0]).count;
@@ -162,7 +203,7 @@ async function runViewport(width, height) {
     doc.querySelector('#richmenu-toggle').click();
     assert(!doc.querySelector('#richmenu').hidden, '復元したメニューを開けません');
     checkLayout();
-    results.push(`${width}×${height}: 本文${contentWidth.toFixed(1)}px、メニュー→LIFF→同期・発話→再表示・保存、はみ出しなし`);
+    results.push(`${width}×${height}: 本文${contentWidth.toFixed(1)}px、画像の2倍拡大と回転後の追従、メニュー→LIFF→同期・発話→再表示・保存、はみ出しなし`);
     resultElement.textContent = `確認中\n${results.join('\n')}`;
   } finally {
     frame.remove();

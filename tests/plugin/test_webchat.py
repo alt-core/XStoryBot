@@ -613,6 +613,88 @@ class WebchatInterfaceConfigurationTest(unittest.TestCase):
         params.update(overrides)
         return params
 
+    def _sender_response(self, interface, reactions):
+        import commands
+        from plugin.webchat.presenter import register_runtime
+        context = interface.create_start_context('sender-request')
+        context.load_status()
+        context.version = 3
+        with patch.multiple(commands, catalog=[], catalog_map={}):
+            register_runtime()
+            return interface.respond_reaction(context, reactions)
+
+    def test_既定話者は省略とnullで無効になり名前の元文字列を維持する(self):
+        from plugin.webchat.interface import WebchatInterface
+        for params in ({}, {'default_sender': None}):
+            interface = WebchatInterface('bot', self._params(**params))
+            self.assertIsNone(interface.default_sender)
+            response = self._sender_response(interface, [([None, '本文'], None), (['', '空欄'], None)])
+            self.assertIsNone(response['messages'][0]['sender'])
+            self.assertEqual({'name': '', 'icon_url': None}, response['messages'][1]['sender'])
+        name = '  案内人  '
+        icon = 'https://media.example.test/default.png'
+        interface = WebchatInterface('bot', self._params(
+            default_sender=name, sender_icon_urls={name: icon}))
+        self.assertEqual(name, interface.default_sender)
+        response = self._sender_response(interface, [([None, '本文'], None)])
+        self.assertEqual({'name': name, 'icon_url': icon}, response['messages'][0]['sender'])
+        self.assertEqual('本文', response['messages'][0]['text'])
+        self.assertNotIn('from', response['messages'][0])
+        self.assertNotIn('$$name', interface.load_state(response['state_token'])['player']['flags'])
+
+    def test_既定話者の不正な型と空白だけの名前を起動前に拒否する(self):
+        from plugin.webchat.interface import WebchatInterface
+        for value in (False, True, 0, 1, [], {}, '', ' \t\n', '\u3000'):
+            with self.subTest(value=value), self.assertRaisesRegex(InvalidWebchatConfiguration, 'default_sender'):
+                WebchatInterface('bot', self._params(default_sender=value))
+
+    def test_既定話者はBot別に上書きと解除ができ明示話者を変えない(self):
+        from plugin.webchat.interface import WebchatInterfaceFactory
+        icons = {'全体': 'https://media.example.test/global.png',
+                 'Bot': 'https://media.example.test/bot.png',
+                 '明示': 'https://media.example.test/explicit.png'}
+        with patch('plugin.webchat.interface.register_runtime'):
+            factory = WebchatInterfaceFactory(self._params(default_sender='全体', sender_icon_urls=icons))
+        for own, expected in (({}, '全体'), ({'default_sender': 'Bot'}, 'Bot'), ({'default_sender': None}, None)):
+            with self.subTest(own=own):
+                interface = factory.create_interface('bot', own)
+                response = self._sender_response(interface, [
+                    ([None, '未指定'], None), (['', '空欄'], None), (['明示', '指定済み'], None)])
+                default = {'name': expected, 'icon_url': icons[expected]} if expected else None
+                self.assertEqual(default, response['messages'][0]['sender'])
+                self.assertEqual(default if expected else {'name': '', 'icon_url': None}, response['messages'][1]['sender'])
+                self.assertEqual({'name': '明示', 'icon_url': icons['明示']}, response['messages'][2]['sender'])
+
+    def test_既定話者はmediaとbuttonにも適用しimagemapの既存話者は維持する(self):
+        from plugin.webchat.interface import WebchatInterface
+        interface = WebchatInterface('bot', self._params(default_sender='案内人'))
+        response = self._sender_response(interface, [
+            ([None, '@image', 'https://media.example.test/a.png'], None),
+            ([None, '@rawimage', 'https://media.example.test/b.png'], None),
+            ([None, '@video', 'https://media.example.test/poster.png', 'https://media.example.test/video.mp4'], None),
+            ([None, '@audio', 'https://media.example.test/audio.mp3', 1000], None),
+            ([None, '@button', '本文'], [['選ぶ']]),
+            ([None, '@confirm', '確認'], [['はい'], ['いいえ']]),
+        ])
+        self.assertEqual(['image', 'image', 'video', 'audio', 'button', 'button'],
+                         [message['type'] for message in response['messages']])
+        self.assertTrue(all(message['sender'] == {'name': '案内人', 'icon_url': None}
+                            for message in response['messages']))
+        for sender in (None, '', '明示'):
+            with self.subTest(sender=sender):
+                response = self._sender_response(interface, [
+                    ([sender, '@imagemap', 'https://media.example.test/map.png', '1040', '520'],
+                     [['0,0,520,520', '選ぶ']])])
+                expected = None if sender is None else {'name': sender, 'icon_url': None}
+                self.assertEqual(expected, response['messages'][0]['sender'])
+
+    def test_既定話者のiconにも既存の媒体URL検査を適用する(self):
+        from plugin.webchat.interface import WebchatInterface
+        for icon in ('http://media.example.test/icon.png', 'https://other.example.test/icon.png',
+                     'https://user:password@media.example.test/icon.png'):
+            with self.subTest(icon=icon), self.assertRaises(BotNotWebCompatible):
+                WebchatInterface('bot', self._params(default_sender='案内人', sender_icon_urls={'案内人': icon}))
+
     def test_開始入口の設定を起動時に検査する(self):
         from plugin.webchat.interface import WebchatInterface
         for entries in ([], {'': {'action': '#next'}}, {'named': {}},
@@ -753,6 +835,7 @@ class WebchatInterfaceConfigurationTest(unittest.TestCase):
 
 
 class _PresenterInterface:
+    default_sender = None
     sender_icon_urls = {'話者': 'https://media.example/icon.png'}
     reply_fallback_message = '選択してください'
     alt_text = '選択可能な画像'

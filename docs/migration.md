@@ -18,3 +18,15 @@ AWSでは、スタック削除後も`Retain`指定のS3バケット・DynamoDB�
 LINEのLIFF APIはIDトークン方式です。ページ側を`liff.getIDToken()`へ合わせ、LINE Developersのscopeに`openid`を設定してください。本人識別のためだけに使っていた`profile`は外せます。トークへ発話するページには`chat_message.write`も必要です。XStoryBotとXStoryLIFFは合わせて更新します。
 
 機能ごとの設定は、[シナリオ作成](scenario-authoring.md)、[Webchat](webchat.md)、[LIFF連携](liff-webchat-api.md)、[リッチメニュー](richmenu.md)を参照してください。
+
+## イメージマップの画像を再生成する
+
+イメージマップや画像テキストを使うシナリオをビルド済みの場合は、画像幅の修正が入った版に更新してから、対象のBotを一度強制ビルドしてください。配信用の画像と保存済みの画像サイズが更新されます。
+
+```sh
+python3 -m build_job --bot-name bot --force
+```
+
+`bot`は対象のBot名に置き換えてください。
+
+配信キャッシュが有効な間は、強制ビルド後も同じURLから旧画像が返る場合があります。配信画像の寸法は、キャッシュの有効期限が切れてから確認してください。

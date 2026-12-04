@@ -138,6 +138,7 @@
       external_http_origins: !env XSBOT_WEBCHAT_EXTERNAL_HTTP_ORIGINS
       media_origins: !env XSBOT_WEBCHAT_MEDIA_ORIGINS
       start_action: "##line.follow"
+      # default_sender: "案内役"
       sender_icon_urls: {}
       # ページと別Botの対応は、各Botのwebchat.params.liff_appsへ設定する。
       liff_apps: {}

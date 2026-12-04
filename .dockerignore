@@ -28,15 +28,18 @@ lib/
 .env.*
 .netrc
 _netrc
-*service-account*.json
-*service_account*.json
-*firebase-adminsdk*.json
-keyfile*.json
-credentials*.json
-client_secret*.json
-*.pem
-*.key
-*.p12
+# credentials/は鍵の置き場所で、中のファイルは名前によらず除外する。
+# 鍵らしい名前のファイルは、どの階層にあっても除外する。
+credentials/
+**/*service-account*.json
+**/*service_account*.json
+**/*firebase-adminsdk*.json
+**/keyfile*.json
+**/credentials*.json
+**/client_secret*.json
+**/*.pem
+**/*.key
+**/*.p12
 .python-version
 venv/
 .venv/

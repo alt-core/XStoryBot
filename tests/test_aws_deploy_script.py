@@ -105,6 +105,7 @@ class AwsDeployScriptTest(unittest.TestCase):
             'XSBOT_AWS_RUNTIME_SECRETS_PARAMETER': '/test/runtime',
             'XSBOT_AWS_IMAGE_TAG': 'test-image',
             'XSBOT_AWS_ALARMS_ENABLED': 'false',
+            'MOCK_SSM_TYPE': 'SecureString',
             **(extra_env or {}),
         }
         env = {name: value for name, value in env.items() if value is not None}
@@ -117,6 +118,25 @@ aws() {
             printf '%s\n' 'example.invalid/test-repository' ;;
         'ecr get-login-password')
             printf '%s\n' 'artificial-password' ;;
+        'ssm describe-parameters')
+            printf 'ssm-args:%s\n' "$*" >&2
+            if [ "$MOCK_SSM_TYPE" = denied ]; then
+                printf '%s\n' 'AccessDeniedException' >&2
+                return 254
+            fi
+            case " $* " in
+                *' --output json '*)
+                    case "$MOCK_SSM_TYPE" in
+                        None) printf 'null\n' ;;
+                        paged) printf '"SecureString"\n' ;;
+                        *) printf '"%s"\n' "$MOCK_SSM_TYPE" ;;
+                    esac ;;
+                *)
+                    case "$MOCK_SSM_TYPE" in
+                        paged) printf 'None\nSecureString\n' ;;
+                        *) printf '%s\n' "$MOCK_SSM_TYPE" ;;
+                    esac ;;
+            esac ;;
     esac
 }
 docker() {
@@ -179,8 +199,12 @@ sam() {
         self.assertEqual(parameters['ImageUri'], parameters['WebchatImageUri'])
         self.assertEqual(1, result.stderr.count('call:docker:buildx'))
         self.assertIn('--confirm-changeset', result.stdout.split('\0'))
+        self.assertIn(
+            'Key=Name,Option=Equals,Values=/test/sheets', result.stderr)
+        self.assertNotIn('--with-decryption', result.stderr)
         self.assertCountEqual([
             'call:sam:validate',
+            'call:aws:ssm:describe-parameters',
             'call:aws:ecr:describe-repositories',
             'call:aws:ecr:get-login-password',
             'call:docker:login',
@@ -291,6 +315,52 @@ sam() {
             self.assertIn(
                 f'ParameterKey={name},ParameterValue=""',
                 result.stdout.split('\0'))
+
+    def test_Sheetsの設定は両方空なら空を送り片方だけ空や未設定はCLI呼出し前に停止する(self):
+        result = self._run_deploy({
+            'XSBOT_AWS_SHEET_ID': '',
+            'XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER': '',
+        })
+        parameters = self._parameters(result)
+        for name in ('SheetId', 'GoogleSheetsCredentialParameterName'):
+            self.assertEqual('', parameters[name])
+            self.assertIn(
+                f'ParameterKey={name},ParameterValue=""',
+                result.stdout.split('\0'))
+        self.assertNotIn('call:aws:ssm', result.stderr)
+
+        for values in (
+                {'XSBOT_AWS_SHEET_ID': ''},
+                {'XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER': ''},
+                {'XSBOT_AWS_SHEET_ID': None},
+                {'XSBOT_AWS_SHEETS_CREDENTIAL_PARAMETER': None}):
+            with self.subTest(values=values):
+                result = self._run_deploy(values)
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn('call:', result.stderr)
+                self.assertEqual('', result.stdout)
+
+    def test_Sheetsの資格情報名の誤りはimage作成前に止め確かめられなければ警告して続ける(self):
+        for parameter_type in ('None', 'String'):
+            with self.subTest(parameter_type=parameter_type):
+                result = self._run_deploy({'MOCK_SSM_TYPE': parameter_type})
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn('call:aws:ssm:describe-parameters', result.stderr)
+                self.assertNotIn('call:aws:ecr', result.stderr)
+                self.assertNotIn('call:docker', result.stderr)
+                self.assertEqual('', result.stdout)
+
+        result = self._run_deploy({'MOCK_SSM_TYPE': 'denied'})
+        self.assertEqual('/test/sheets', self._parameters(result)[
+            'GoogleSheetsCredentialParameterName'])
+        self.assertIn('警告: /test/sheets を確かめられませんでした', result.stderr)
+        self.assertIn('call:sam:deploy', result.stderr)
+
+    def test_Sheetsの資格情報が空のページの後に見つかってもデプロイへ進む(self):
+        result = self._run_deploy({'MOCK_SSM_TYPE': 'paged'})
+        self.assertEqual('/test/sheets', self._parameters(result)[
+            'GoogleSheetsCredentialParameterName'])
+        self.assertIn('call:sam:deploy', result.stderr)
 
     def test_有効化に必要な値の不足と不正な明示空はCLI呼出し前に停止する(self):
         cases = [

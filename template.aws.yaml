@@ -18,12 +18,12 @@ Parameters:
     AllowedPattern: '^[a-zA-Z0-9-]+$'
   SheetId:
     Type: String
-    MinLength: 1
-    Description: settings.yamlのSHEETS_IDへ渡すGoogle Sheets ID
+    Description: settings.yamlのSHEETS_IDへ渡すGoogle Sheets ID。空ならAWSからSheetsを読まず、手元のコマンドラインでビルドする
   GoogleSheetsCredentialParameterName:
-    Type: AWS::SSM::Parameter::Name
-    Description: Google SheetsサービスアカウントJSONを保存したSecureString名
-    AllowedPattern: '^/[a-zA-Z0-9_.\-/]+$'
+    # 空を受け付けるため、AWS::SSM::Parameter::Nameではなく文字列で受け取る。
+    Type: String
+    Description: Google SheetsサービスアカウントJSONを保存したSecureString名。SheetIdと一緒に空にできる
+    AllowedPattern: '^(/[a-zA-Z0-9_.\-/]+)?$'
   AdminAuthParameterName:
     Type: AWS::SSM::Parameter::Name
     Description: 管理者認証JSONを保存したSecureString名
@@ -83,6 +83,16 @@ Parameters:
     Default: ''
     Description: SNSのメール購読先。空ならメール購読を作らない。alarm作成はAlarmsEnabledで選ぶ
 Rules:
+  GoogleSheetsSettingsPaired:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref SheetId, '']
+            - !Equals [!Ref GoogleSheetsCredentialParameterName, '']
+          - !And
+            - !Not [!Equals [!Ref SheetId, '']]
+            - !Not [!Equals [!Ref GoogleSheetsCredentialParameterName, '']]
+        AssertDescription: SheetIdとGoogleSheetsCredentialParameterNameは、両方を指定するか両方を空にしてください
   FixedWebchatScenarioRequired:
     RuleCondition: !And
       - !Equals [!Ref WebchatEnabled, 'true']
@@ -91,6 +101,7 @@ Rules:
       - Assert: !Not [!Equals [!Ref WebchatScenarioUri, '']]
         AssertDescription: 固定方式のWebchatにはWebchatScenarioUriを指定してください
 Conditions:
+  GoogleSheetsCondition: !Not [!Equals [!Ref GoogleSheetsCredentialParameterName, '']]
   AlarmsEnabledCondition: !Equals [!Ref AlarmsEnabled, 'true']
   WebchatEnabledCondition: !Equals [!Ref WebchatEnabled, 'true']
   WebchatFollowLatestCondition: !Equals [!Ref WebchatFollowLatestScenario, 'true']
@@ -748,7 +759,10 @@ Resources:
               - Effect: Allow
                 Action: ssm:GetParameter
                 Resource:
-                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GoogleSheetsCredentialParameterName}'
+                  - !If
+                    - GoogleSheetsCondition
+                    - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GoogleSheetsCredentialParameterName}'
+                    - !Ref AWS::NoValue
                   - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${RuntimeSecretsParameterName}'
               - Effect: Allow
                 Action: sqs:SendMessage

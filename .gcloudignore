@@ -29,6 +29,7 @@ lib/
 .env.*
 .netrc
 _netrc
+credentials/
 *service-account*.json
 *service_account*.json
 *firebase-adminsdk*.json

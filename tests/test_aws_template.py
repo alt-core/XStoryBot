@@ -265,23 +265,46 @@ class AwsTemplateTest(unittest.TestCase):
         self.assertTrue(parameters['WebchatSigningKey']['NoEcho'])
         self.assertEqual('', parameters['WebchatSigningKey']['Default'])
         self.assertNotIn('Default', parameters['SheetId'])
-        self.assertEqual(1, parameters['SheetId']['MinLength'])
+        self.assertNotIn('MinLength', parameters['SheetId'])
         self.assertNotIn('{{resolve:ssm-secure:', self.source)
         self.assertNotRegex(
             self.source,
             re.compile(r'^\s*(LINE_ACCESS_TOKEN|LINE_CHANNEL_SECRET|'
                        r'TWILIO_AUTH_TOKEN|PUSHER_APP_SECRET):', re.MULTILINE),
         )
-        for name in (
-                'GoogleSheetsCredentialParameterName',
-                'AdminAuthParameterName',
-                'RuntimeSecretsParameterName'):
-            self.assertEqual(
-                r'^/[a-zA-Z0-9_.\-/]+$',
-                parameters[name]['AllowedPattern'],
-            )
+        patterns = {
+            'GoogleSheetsCredentialParameterName': r'^(/[a-zA-Z0-9_.\-/]+)?$',
+            'AdminAuthParameterName': r'^/[a-zA-Z0-9_.\-/]+$',
+            'RuntimeSecretsParameterName': r'^/[a-zA-Z0-9_.\-/]+$',
+        }
+        for name, pattern in patterns.items():
+            self.assertEqual(pattern, parameters[name]['AllowedPattern'])
             self.assertIn(
                 f'parameter${{{name}}}', self.source)
+        self.assertEqual(
+            'String', parameters['GoogleSheetsCredentialParameterName']['Type'])
+
+    def test_Sheetsの設定は両方指定か両方空でBuildRoleの権限も合わせる(self):
+        sheet_empty = {'Equals': [{'Ref': 'SheetId'}, '']}
+        credential_empty = {'Equals': [{'Ref': 'GoogleSheetsCredentialParameterName'}, '']}
+        rule = self.template['Rules']['GoogleSheetsSettingsPaired']
+        self.assertNotIn('RuleCondition', rule)
+        self.assertEqual({'Or': [
+            {'And': [sheet_empty, credential_empty]},
+            {'And': [{'Not': [sheet_empty]}, {'Not': [credential_empty]}]},
+        ]}, rule['Assertions'][0]['Assert'])
+        self.assertEqual({'Not': [credential_empty]},
+                         self.template['Conditions']['GoogleSheetsCondition'])
+
+        statements = self.resources['BuildRole']['Properties']['Policies'][0]['PolicyDocument']['Statement']
+        resources = next(statement['Resource'] for statement in statements
+                         if statement['Action'] == 'ssm:GetParameter')
+        self.assertEqual({'If': [
+            'GoogleSheetsCondition',
+            {'Sub': 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:'
+                    'parameter${GoogleSheetsCredentialParameterName}'},
+            {'Ref': 'AWS::NoValue'},
+        ]}, resources[0])
 
     def test_公開世代の加算権限はbuilderのGLOBAL項目だけへ限定する(self):
         statements = self.resources['BuildRole']['Properties']['Policies'][0]['PolicyDocument']['Statement']
@@ -469,6 +492,9 @@ class AwsTemplateTest(unittest.TestCase):
             resources = ssm_statement['Resource']
             if not isinstance(resources, list):
                 resources = [resources]
+            # 条件付きの許可は、許可する側のARNで検査する。
+            resources = [resource['If'][1] if 'If' in resource else resource
+                         for resource in resources]
             self.assertEqual(
                 expected,
                 {

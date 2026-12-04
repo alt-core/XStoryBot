@@ -341,6 +341,15 @@ class GoogleSheetsPluginTest(unittest.TestCase):
             [row.source_position for row in sheets[0][1]])
         self.assertEqual({}, constants)
 
+    def test_Sheet_IDが空ならGoogleへ要求せずコマンドラインのビルドを案内する(self):
+        for sheet_id in ('', None):
+            with self.subTest(sheet_id=sheet_id):
+                loader = self.module.GoogleSheetPlugin_Loader({'sheet_id': sheet_id, 'key_file_json': ''})
+                loader.get_session = mock.Mock()
+                with self.assertRaisesRegex(ValueError, 'python3 -m build_job --bot-name <Bot名>'):
+                    loader.load_scenario()
+                loader.get_session.assert_not_called()
+
     def test_spreadsheet_idはURLのpath用に符号化する(self):
         loader = self.module.GoogleSheetPlugin_Loader({'key_file_json': '/keys/sheets.json'})
         session = FakeSession([sheet_metadata([]), ])

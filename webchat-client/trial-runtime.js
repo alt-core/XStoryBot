@@ -171,7 +171,7 @@ export function createTrialRuntime(program) {
     if (program.reset_keyword && action === program.reset_keyword) {
       reset();
       if (mode === 'liff') { output(); events.push('リセットしました'); }
-      else emit({ type: 'text', role: 'assistant', sender: null, text: 'リセットしました' });
+      else emit({ type: 'text', role: 'assistant', sender: clone(program.default_sender ?? null), text: 'リセットしました' });
       action = null;
     } else if (mode === 'webchat' && state.wait) {
       if (['##line.follow', '##line.join'].includes(action)) state.wait = null;

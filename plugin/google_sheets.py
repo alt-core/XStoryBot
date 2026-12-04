@@ -177,7 +177,14 @@ class GoogleSheetPlugin_Loader:
         return assemble_tables(selected, all_values)
 
     def load_scenario(self):
-        return self._get_table_from_google_sheets(self.params['sheet_id'])
+        sheet_id = self.params.get('sheet_id')
+        if not sheet_id:
+            # クラウドからSheetsを読まない構成では、管理画面のビルドは使えない。
+            raise ValueError(
+                'Google SheetsのIDが設定されていないため、この環境ではシナリオを読み込めません。'
+                'SHEETS_IDと資格情報を設定した手元の環境で、'
+                'コマンドラインから「python3 -m build_job --bot-name <Bot名>」でビルドしてください。')
+        return self._get_table_from_google_sheets(sheet_id)
 
 
 class GoogleSheetPlugin_LoaderFactory:

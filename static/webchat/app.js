@@ -1,11 +1,14 @@
 import { createWebchatClient, WebchatClientError } from '../../webchat-client/index.js';
 import { attachLiffFrame, findLiffApp, resolveLiffLink } from '../../webchat-client/liff-host.js';
 import {
+  IMAGE_ZOOM_SCALE,
+  anchoredScroll,
   classifyUriTarget,
   richmenuOpenState,
   createBottomResizeFollower,
   createControlActivator,
   createHorizontalDragController,
+  createImageZoomController,
   createVideoPlaybackController,
   createVideoCompletionQueue,
 } from './ui_logic.mjs';
@@ -149,10 +152,18 @@ const videoCompletionQueue = createVideoCompletionQueue({
 
 let mediaViewerReturnFocus = null;
 let liffConnection = null;
+let imageZoom = null;
+
+const zoomIcon = (zoomed) => (
+  '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" '
+  + 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">'
+  + '<circle cx="10.5" cy="10.5" r="6.5"/>'
+  + `<path d="m15.5 15.5 5 5M7.5 10.5h6${zoomed ? '' : 'M10.5 7.5v6'}"/></svg>`);
 
 const clearMediaViewer = () => {
   liffConnection?.destroy();
   liffConnection = null;
+  imageZoom = null;
   for (const child of [...mediaViewer.children]) {
     if (child !== mediaViewerClose) child.remove();
   }
@@ -195,9 +206,148 @@ const showMediaViewer = (
   return true;
 };
 
+// 画像を「全体」と「拡大(全体の2倍)」の2段で表示する。拡大中は動かした分だけ画像を動かす。
+const createImageZoom = (message) => {
+  const frame = document.createElement('div');
+  frame.className = 'image-zoom';
+  // 画像を押した後もキー操作を拡大表示の中で受ける。Tab移動の対象にはしない。
+  frame.tabIndex = -1;
+  const image = document.createElement('img');
+  image.src = message.original_url;
+  image.alt = message.alt || '画像';
+  image.draggable = false;
+  frame.append(image);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'media-viewer-zoom';
+  button.setAttribute('aria-label', '拡大');
+  const ready = () => image.complete && image.naturalWidth > 0;
+  const updateZoomButton = (zoomed) => {
+    button.setAttribute('aria-pressed', String(zoomed));
+    button.title = zoomed ? '全体を表示' : '拡大';
+    button.innerHTML = zoomIcon(zoomed);
+  };
+  const resetImageSize = () => {
+    frame.classList.remove('is-zoomed');
+    image.style.removeProperty('width');
+    image.style.removeProperty('height');
+  };
+  // 全体表示の2倍へ広げ、画像上の指定の点を枠の指定の位置に置く。
+  const zoomAround = (fit, fraction, view) => {
+    image.style.width = `${fit.width * IMAGE_ZOOM_SCALE}px`;
+    image.style.height = `${fit.height * IMAGE_ZOOM_SCALE}px`;
+    frame.classList.add('is-zoomed');
+    frame.scrollLeft = anchoredScroll({
+      fraction: fraction.x, offset: image.offsetLeft, size: image.offsetWidth, view: view.x,
+    });
+    frame.scrollTop = anchoredScroll({
+      fraction: fraction.y, offset: image.offsetTop, size: image.offsetHeight, view: view.y,
+    });
+  };
+  let zoomCenter = null;
+  const rememberZoomCenter = () => {
+    const box = frame.getBoundingClientRect();
+    const shown = image.getBoundingClientRect();
+    if (!box.width || !box.height || !shown.width || !shown.height) return;
+    zoomCenter = {
+      x: (box.left + box.width / 2 - shown.left) / shown.width,
+      y: (box.top + box.height / 2 - shown.top) / shown.height,
+    };
+  };
+  const controller = createImageZoomController({
+    isReady: ready,
+    getScroll: () => ({
+      left: frame.scrollLeft,
+      top: frame.scrollTop,
+      maxLeft: frame.scrollWidth - frame.clientWidth,
+      maxTop: frame.scrollHeight - frame.clientHeight,
+    }),
+    setScroll: ({ left, top }) => {
+      frame.scrollLeft = left;
+      frame.scrollTop = top;
+      rememberZoomCenter();
+    },
+    apply: (level, point) => {
+      if (level !== 'zoom') {
+        resetImageSize();
+        updateZoomButton(false);
+        zoomCenter = null;
+        frame.scrollLeft = 0;
+        frame.scrollTop = 0;
+        return;
+      }
+      const box = frame.getBoundingClientRect();
+      const target = point
+        || { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      const fit = image.getBoundingClientRect();
+      // 押した点が、切り替えた後も枠の同じ位置に残るようにする。
+      zoomAround(fit,
+        { x: fit.width ? (target.x - fit.left) / fit.width : 0.5,
+          y: fit.height ? (target.y - fit.top) / fit.height : 0.5 },
+        { x: target.x - box.left, y: target.y - box.top });
+      updateZoomButton(true);
+      rememberZoomCenter();
+    },
+  });
+  // 枠が変わってスクロール位置が先に調整されても、直前に見ていた点を使う。
+  const refit = () => {
+    if (controller.level() !== 'zoom') return;
+    const box = frame.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    resetImageSize();
+    zoomAround(image.getBoundingClientRect(), zoomCenter ?? { x: 0.5, y: 0.5 },
+      { x: box.width / 2, y: box.height / 2 });
+  };
+  updateZoomButton(false);
+  button.disabled = !ready();
+  image.addEventListener('load', () => {
+    button.disabled = false;
+  });
+  button.addEventListener('click', () => controller.toggle());
+
+  frame.addEventListener('pointerdown', (event) => {
+    controller.pointerDown({
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      isPrimary: event.isPrimary,
+      pointerType: event.pointerType,
+      button: event.button,
+    });
+    // 枠の外へ出ても離すまで追う。押した要素で捕まえ、クリックの宛先(画像か余白か)は変えない。
+    if (event.isPrimary && event.button === 0) event.target.setPointerCapture(event.pointerId);
+  });
+  frame.addEventListener('pointermove', (event) => {
+    if (!controller.pointerMove({
+      pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+    })) return;
+    frame.classList.add('is-dragging');
+    event.preventDefault();
+  });
+  const finish = (event) => {
+    controller.pointerEnd(event.pointerId);
+    frame.classList.remove('is-dragging');
+  };
+  frame.addEventListener('pointerup', finish);
+  frame.addEventListener('pointercancel', finish);
+  frame.addEventListener('click', (event) => {
+    if (event.target === image) {
+      controller.pressImage({ x: event.clientX, y: event.clientY });
+    } else if (event.target === frame && !controller.pressMoved()) {
+      // 画像の外を押したら、これまでどおり閉じる。
+      closeMediaViewer();
+    }
+  });
+
+  const content = document.createDocumentFragment();
+  content.append(button, frame);
+  return { content, controller: { ...controller, refit } };
+};
+
 const openMediaViewer = (message, trigger, pointerOpened) => {
   let media;
   let playback = null;
+  let zoom = null;
   if (message.type === 'video') {
     media = document.createElement('video');
     media.playsInline = true;
@@ -235,11 +385,11 @@ const openMediaViewer = (message, trigger, pointerOpened) => {
       });
     }
   } else {
-    media = document.createElement('img');
-    media.src = message.original_url;
-    media.alt = message.alt || '画像';
+    zoom = createImageZoom(message);
+    media = zoom.content;
   }
   if (!showMediaViewer(media, trigger, 'media', pointerOpened)) return;
+  imageZoom = zoom?.controller || null;
   playback?.start();
 };
 
@@ -288,6 +438,10 @@ mediaViewer.addEventListener('cancel', (event) => {
 });
 mediaViewer.addEventListener('keydown', (event) => {
   mediaViewer.classList.remove('pointer-open');
+  if (imageZoom?.key(event)) {
+    event.preventDefault();
+    return;
+  }
   if (nativeMediaViewer || event.key !== 'Escape') return;
   event.preventDefault();
   closeMediaViewer();
@@ -296,6 +450,36 @@ mediaViewer.addEventListener('close', () => {
   // 閉じた直後に開き直したviewerを、遅れて届くcloseで消さない。
   if (!mediaViewer.hasAttribute('open')) clearMediaViewer();
 });
+
+// 画像の拡大表示の上では、2本指とCtrl＋ホイールを画像の切替に使い、ページ全体を拡大しない。
+const touchPoints = (event) => Array.from(
+  event.touches, (touch) => ({ x: touch.clientX, y: touch.clientY }));
+mediaViewer.addEventListener('touchstart', (event) => {
+  imageZoom?.touchStart(touchPoints(event));
+}, { passive: true });
+mediaViewer.addEventListener('touchmove', (event) => {
+  if (imageZoom?.touchMove(touchPoints(event)) && event.cancelable) {
+    event.preventDefault();
+  }
+}, { passive: false });
+for (const type of ['touchend', 'touchcancel']) {
+  mediaViewer.addEventListener(type, (event) => {
+    imageZoom?.touchEnd(event.touches.length);
+  });
+}
+// iPhoneのSafariは、2本指の拡大をgestureイベントでも始める。
+for (const type of ['gesturestart', 'gesturechange']) {
+  mediaViewer.addEventListener(type, (event) => {
+    if (imageZoom) event.preventDefault();
+  });
+}
+mediaViewer.addEventListener('wheel', (event) => {
+  if (imageZoom?.wheel(event, { x: event.clientX, y: event.clientY })) {
+    event.preventDefault();
+  }
+}, { passive: false });
+// 拡大表示の枠は画面の大きさだけで決まるので、画面の変化に合わせて拡大を計算し直す。
+window.addEventListener('resize', () => imageZoom?.refit());
 
 // ---- メッセージのDOM生成 ----
 

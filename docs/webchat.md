@@ -34,6 +34,20 @@ Webchatは`app_webchat:app`を起動する専用processで提供します。Dock
 
 Botごとのinterface設定で方式を上書きする場合、追従するBotが一つでもあればAWSの`WebchatFollowLatestScenario`を`true`にして読取権限を付けます。固定方式のBotには、そのBotのScenario URIを指定します。
 
+## 既定の話者
+
+`plugins.webchat`またはBotのWebchat `params`に、話者のない応答に表示する名前を設定できます。
+
+```yaml
+default_sender: '案内役'
+sender_icon_urls:
+  案内役: 'https://media.example.com/guide.png'
+```
+
+名前は指定どおりに表示します。同じ名前のアイコンを`sender_icon_urls`で指定すると、既存の媒体URL検査が適用されます。アイコンの指定は任意です。Botごとの設定が`plugins.webchat`の設定より優先されます。共通の既定を解除する場合は、Botごとの設定に`default_sender: null`を指定します。
+
+台本で指定した話者と、話者の省略時に使われる`$$name`が優先されます。先頭行が`：`だけの指定は`$$name`を使わず、Webchatでは既定の話者が付きます。全幅のイメージマップと入力中表示に既定の話者は付きません。この設定はWebchatで新しく生成する応答に適用されます。
+
 ## Scenario更新
 
 1. 通常のbuilderでScenarioをimmutable artifactとしてS3へ保存します。

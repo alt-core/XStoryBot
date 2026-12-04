@@ -72,6 +72,7 @@ class TrialExportTest(unittest.TestCase):
         for forbidden in (b'SYNTHETIC_SECRET_NOT_FOR_EXPORT', b'SYNTHETIC_KEY_NOT_FOR_EXPORT', b'PRIVATE_STORY_NOT_FOR_EXPORT', b'SYNTHETIC_UNUSED_SHEET_VALUE', str(self.case.root).encode()):
             self.assertNotIn(forbidden, content)
         program = json.loads((self.output / f"assets/{result['revision']}/scenario.json").read_text())
+        self.assertNotIn('default_sender', program)
         self.assertEqual('bot', program['liff_apps']['menu']['bot'])
         html = (self.output / 'index.html').read_text()
         self.assertIn('data-webchat-trial="1"', html)
@@ -88,6 +89,66 @@ class TrialExportTest(unittest.TestCase):
         program = json.loads((self.output / f"assets/{result['revision']}/scenario.json").read_text())
         self.assertEqual(params['start_entries'], program['start_entries'])
         self.assertIs(True, program['liff_apps']['menu']['allow_top_navigation'])
+
+    def test_既定話者と明示話者を保ちアイコンを体験版へ同梱する(self):
+        icon = self.case.root / 'sender.png'
+        Image.new('RGBA', (12, 12), '#336699aa').save(icon)
+        self.case.config['*']['local'] = {'assets': {'https://media.example.test/sender.png': icon.name}}
+        params = self.case.config['*']['bots']['bot']['interfaces'][0]['params']
+        params.update(default_sender='案内人', sender_icon_urls={'案内人': 'https://media.example.test/sender.png'})
+        self.case.rows = [
+            ['##line.follow', '名無しの本文'], ['', '別人：\n明示した本文'], ['', '：\n空の話者の本文'],
+            ['##liff.open', '{{"event":"open"}}'],
+        ]
+        self.case._write_rows()
+        self.case._write_settings()
+        result = self.run_export()
+        program = json.loads((self.output / f"assets/{result['revision']}/scenario.json").read_text())
+        default = program['default_sender']
+        self.assertEqual('案内人', default['name'])
+        self.assertTrue(default['icon_url'].startswith('../../media/'))
+        self.assertIn(default['icon_url'][6:], result['files'])
+        messages = {message['text']: message for block in program['blocks'].values()
+                    for op in block['ops'] if op['op'] == 'emit' for message in op['messages']}
+        self.assertEqual(default, messages['名無しの本文']['sender'])
+        self.assertEqual(default, messages['空の話者の本文']['sender'])
+        self.assertEqual({'name': '別人', 'icon_url': None}, messages['明示した本文']['sender'])
+
+    def test_既定話者はアイコンなしでも書き出し不正な設定は拒否する(self):
+        params = self.case.config['*']['bots']['bot']['interfaces'][0]['params']
+        params['default_sender'] = '案内人'
+        self.case._write_settings()
+        result = self.run_export()
+        program = json.loads((self.output / f"assets/{result['revision']}/scenario.json").read_text())
+        self.assertEqual({'name': '案内人', 'icon_url': None}, program['default_sender'])
+        params['default_sender'] = '   '
+        self.case._write_settings()
+        self.assertIn('default_sender', self.run_export(1)['error'])
+
+    def test_reset合言葉がなければ未使用の既定話者アイコンを同梱しない(self):
+        icon = self.case.root / 'unused-sender.png'
+        Image.new('RGB', (12, 12), '#336699').save(icon)
+        config = self.case.config['*']
+        config['local'] = {'assets': {'https://media.example.test/unused.png': icon.name}}
+        config['options']['reset_keyword'] = ''
+        params = config['bots']['bot']['interfaces'][0]['params']
+        params.update(default_sender='案内人', sender_icon_urls={'案内人': 'https://media.example.test/unused.png'})
+        self.case.rows = [['##line.follow', '別人：\n本文'], ['##liff.open', '別人：\n{{"event":"open"}}']]
+        self.case._write_rows()
+        self.case._write_settings()
+        result = self.run_export()
+        program = json.loads((self.output / f"assets/{result['revision']}/scenario.json").read_text())
+        self.assertNotIn('default_sender', program)
+        self.assertFalse(any(name.startswith('media/') for name in result['files']))
+
+    def test_既定話者アイコンも既存の媒体URL検査を通す(self):
+        params = self.case.config['*']['bots']['bot']['interfaces'][0]['params']
+        params['default_sender'] = '案内人'
+        for icon in ('', False, 'http://media.example.test/icon.png'):
+            with self.subTest(icon=icon):
+                params['sender_icon_urls'] = {'案内人': icon}
+                self.case._write_settings()
+                self.assertIn('公開媒体', self.run_export(1)['error'])
 
     def test_体験版も題名とメモリー保存とテーマを同じ指定で配布する(self):
         theme = self.case.root / 'theme'

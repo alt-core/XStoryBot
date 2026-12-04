@@ -88,6 +88,28 @@ class ConvertImageTest(unittest.TestCase):
         )
         self.assertIsNone(convert_image.calc_size(b'broken'))
 
+    def test_イメージマップの縮小では指定した横幅にそろえる(self):
+        for height in (661, 950, 1360, 1550, 2080):
+            content = image_bytes('RGB', (2080, height), 'PNG', (10, 20, 30))
+            for width in (240, 300, 460, 700, 1040):
+                with self.subTest(height=height, width=width):
+                    resized, _, size = convert_image.resize_image(
+                        content, width, force_fit_width=True)
+                    expected_size = (width, height * width // 2080)
+                    self.assertEqual(size, expected_size)
+                    with open_image(resized) as image:
+                        self.assertEqual(image.size, expected_size)
+
+    def test_極端に横長なイメージマップも高さを最低1ピクセルにする(self):
+        content = image_bytes('RGB', (2080, 4), 'PNG', (10, 20, 30))
+
+        resized, _, size = convert_image.resize_image(
+            content, 240, force_fit_width=True)
+
+        self.assertEqual(size, (240, 1))
+        with open_image(resized) as image:
+            self.assertEqual(image.size, (240, 1))
+
     def test_整数画像は縮尺計算後にPNGの16bit範囲へ収める(self):
         cases = (
             ([-2147483648, -65536, -1, 0, 1, 255, 256, 65535, 65536, 2147483647],

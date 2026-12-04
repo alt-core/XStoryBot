@@ -398,7 +398,11 @@ class IgnoreConfigurationTest(unittest.TestCase):
                     encoding='utf-8'
                 ).splitlines()
             )
-            self.assertTrue(patterns.issubset(lines), filename)
+            # Dockerの除外は既定で直下だけに効くため、どの階層でも効く形で書く。
+            expected = ({f'**/{pattern}' for pattern in patterns}
+                        if filename == '.dockerignore' else patterns)
+            self.assertTrue(expected.issubset(lines), filename)
+            self.assertIn('credentials/', lines, filename)
 
     def test_settings_template_remains_in_deployment_contexts(self):
         for filename in ('.dockerignore', '.gcloudignore'):

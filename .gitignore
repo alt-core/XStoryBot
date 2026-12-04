@@ -105,6 +105,7 @@ ENV/
 .netrc
 _netrc
 settings.yaml
+credentials/
 *service-account*.json
 *service_account*.json
 *firebase-adminsdk*.json

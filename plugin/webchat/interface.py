@@ -91,6 +91,13 @@ def _normalize_origins(values, allow_empty=False, local_origin=None):
     return tuple(result)
 
 
+def normalize_default_sender(value):
+    """API版と体験版で共用する既定話者名の検査。"""
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise InvalidWebchatConfiguration('default_senderには空白だけでない文字列を指定してください')
+    return value
+
+
 def normalize_start_entries(entries):
     """API版と体験版で共用する、名前付き開始入口の設定を検査する。"""
     if entries is None:
@@ -206,6 +213,7 @@ class WebchatInterface:
             raise InvalidWebchatConfiguration(
                 'allowed_commandsは配列で指定してください')
         self.allowed_commands = set(allowed_commands)
+        self.default_sender = normalize_default_sender(params.get('default_sender'))
         self.sender_icon_urls = params.get('sender_icon_urls', {}) or {}
         if not isinstance(self.sender_icon_urls, dict):
             raise InvalidWebchatConfiguration(

@@ -41,6 +41,9 @@ class WebchatPresenter:
         }
 
     def _message(self, message_type, sender, **values):
+        if (message_type != 'imagemap' and sender in (None, '')
+                and self.interface.default_sender is not None):
+            sender = self.interface.default_sender
         message = {
             'role': 'assistant',
             'sender': self._sender(sender),

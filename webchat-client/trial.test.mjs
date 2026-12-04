@@ -26,6 +26,26 @@ test('名前付き入口は自前の登録名だけを使い、echo省略と旧�
   assert.throws(() => old.execute({ input: { type: 'start', entry: 'help' } }), { code: 'invalid-entry' });
 });
 
+test('reset合言葉の通知は既定話者を使い、旧programとLIFF応答は維持する', () => {
+  for (const sender of [undefined, { name: '案内人', icon_url: null }, { name: '案内人', icon_url: 'https://media.example.test/icon.png' }]) {
+    const program = copy();
+    if (sender !== undefined) program.default_sender = structuredClone(sender);
+    program.liff.action_prefix = '';
+    const runtime = createTrialRuntime(program);
+    const started = runtime.execute({ input: { type: 'start' } });
+    const reset = runtime.execute({ input: { type: 'text', text: program.reset_keyword }, state_token: started.state_token });
+    assert.deepEqual(text(reset), ['リセットしました']);
+    assert.deepEqual(reset.messages[0].sender, sender ?? null);
+    if (sender) {
+      reset.messages[0].sender.name = '変更';
+      assert.deepEqual(program.default_sender, sender);
+    }
+    const fromLiff = runtime.execute({ input: liff(program.reset_keyword), state_token: started.state_token });
+    assert.deepEqual(fromLiff.messages, []);
+    assert.deepEqual(fromLiff.liff_result, ['リセットしました']);
+  }
+});
+
 for (const script of fixture('story').cases) {
   test(`Pythonと共通の台本: ${script.name}`, () => {
     const runtime = createTrialRuntime(copy());

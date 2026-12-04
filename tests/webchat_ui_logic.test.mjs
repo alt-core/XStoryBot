@@ -4,10 +4,13 @@ import { readFileSync } from 'node:fs';
 import { findLiffApp, resolveLiffLink } from '../webchat-client/liff-host.js';
 
 import {
+  IMAGE_ZOOM_SCALE,
+  anchoredScroll,
   classifyUriTarget,
   createBottomResizeFollower,
   createControlActivator,
   createHorizontalDragController,
+  createImageZoomController,
   createVideoPlaybackController,
   createVideoCompletionQueue,
 } from '../static/webchat/ui_logic.mjs';
@@ -287,4 +290,195 @@ test('リッチメニューの開閉は同じ名前の利用者操作を維持�
   assert.equal(richmenuOpenState(null, {id: 'main', selected: true}), true);
   assert.equal(richmenuOpenState({id: 'main', open: false}, {id: 'main', selected: true}), false);
   assert.equal(richmenuOpenState({id: 'old', open: false}, {id: 'main', selected: true}), true);
+});
+
+// limitはスクロールの上限。ブラウザーと同じく0から上限の範囲に収める。
+const zoomHarness = ({ limit = { left: Infinity, top: Infinity }, round = (value) => value, ...options } = {}) => {
+  let time = 0;
+  const applied = [];
+  const scroll = { left: 0, top: 0 };
+  const clamp = (value, max) => Math.min(max, Math.max(0, value));
+  const controller = createImageZoomController({
+    apply: (level, point) => applied.push([level, point]),
+    getScroll: () => ({ ...scroll, maxLeft: limit.left, maxTop: limit.top }),
+    setScroll: ({ left, top }) => Object.assign(scroll, {
+      left: clamp(round(left), limit.left), top: clamp(round(top), limit.top),
+    }),
+    now: () => time,
+    ...options,
+  });
+  return { controller, applied, scroll, wait: (ms) => { time += ms; } };
+};
+
+test('画像の拡大は全体の2倍で、押した点が枠の同じ位置に残る', () => {
+  assert.equal(IMAGE_ZOOM_SCALE, 2);
+  // 幅448pxの全体表示で中央を押す → 896pxの拡大後も、その点を枠の224pxの位置に置く。
+  assert.equal(anchoredScroll({ fraction: 0.5, offset: 0, size: 896, view: 224 }), 224);
+  assert.equal(anchoredScroll({ fraction: 0.25, offset: 0, size: 896, view: 112 }), 112);
+  // 画像の外の点は、近い端に寄せる。
+  assert.equal(anchoredScroll({ fraction: -0.2, offset: 10, size: 896, view: 0 }), 10);
+  assert.equal(anchoredScroll({ fraction: 1.4, offset: 0, size: 896, view: 448 }), 448);
+});
+
+test('端で止まった後に折り返すと、最初の動きから画像が追従する', () => {
+  const { controller, scroll, wait } = zoomHarness({ limit: { left: 200, top: 300 } });
+  wait(400);
+  controller.toggle();
+  Object.assign(scroll, { left: 40, top: 290 });
+  controller.pointerDown({ pointerId: 1, x: 100, y: 100, pointerType: 'mouse' });
+  // 右下へ100px動かすと、左は0、上は300で止まる。
+  controller.pointerMove({ pointerId: 1, x: 200, y: 50 });
+  assert.deepEqual(scroll, { left: 0, top: 300 });
+  // 15px折り返すと、その分だけすぐ動く。
+  controller.pointerMove({ pointerId: 1, x: 185, y: 65 });
+  assert.deepEqual(scroll, { left: 15, top: 285 });
+});
+
+test('ドラッグ中に表示を調整しても、その位置から続けて動かせる', () => {
+  const { controller, scroll } = zoomHarness();
+  controller.key({ key: '+' });
+  scroll.top = 100;
+  controller.pointerDown({ pointerId: 1, x: 140, y: 180 });
+  controller.pointerMove({ pointerId: 1, x: 140, y: 160 });
+  assert.equal(scroll.top, 120);
+  // 表示枠のリサイズによって、閲覧位置が変わった後も15pxだけ進む。
+  scroll.top = 384;
+  controller.pointerMove({ pointerId: 1, x: 140, y: 145 });
+  assert.equal(scroll.top, 399);
+});
+
+test('高解像度画面で細かくドラッグしても、丸められた移動量を失わない', () => {
+  const { controller, scroll } = zoomHarness({ round: Math.round });
+  controller.key({ key: '+' });
+  controller.pointerDown({ pointerId: 1, x: 100, y: 100 });
+  controller.pointerMove({ pointerId: 1, x: 80, y: 80 });
+  for (let step = 1; step <= 8; step += 1) {
+    controller.pointerMove({ pointerId: 1, x: 80 - step / 2, y: 80 - step / 4 });
+  }
+  assert.deepEqual(scroll, { left: 24, top: 22 });
+});
+
+test('画像を押すと2段を切り替え、開いた直後・切替直後・動かした押しは数えない', () => {
+  const { controller, applied, wait } = zoomHarness();
+  assert.equal(controller.pressImage({ x: 1, y: 2 }), false);
+  wait(349);
+  assert.equal(controller.toggle(), false);
+  wait(1);
+  assert.equal(controller.pressImage({ x: 1, y: 2 }), true);
+  assert.deepEqual(applied, [['zoom', { x: 1, y: 2 }]]);
+  // ダブルタップの2回目は数えない。
+  wait(200);
+  assert.equal(controller.pressImage({ x: 1, y: 2 }), false);
+  wait(200);
+  controller.pointerDown({ pointerId: 1, x: 100, y: 100, pointerType: 'touch' });
+  assert.equal(controller.pointerMove({ pointerId: 1, x: 106, y: 108 }), false);
+  controller.pointerEnd(1);
+  assert.equal(controller.pressMoved(), false);
+  assert.equal(controller.pressImage(null), true);
+  assert.equal(controller.level(), 'fit');
+  wait(400);
+  controller.pointerDown({ pointerId: 2, x: 100, y: 100, pointerType: 'mouse' });
+  controller.pointerMove({ pointerId: 2, x: 111, y: 100 });
+  controller.pointerEnd(2);
+  assert.equal(controller.pressMoved(), true);
+  assert.equal(controller.pressImage({ x: 0, y: 0 }), false);
+  assert.equal(applied.length, 2);
+});
+
+test('拡大中は指とマウスで動かした分だけ斜めにも動かし、全体表示では動かさない', () => {
+  const { controller, scroll, wait } = zoomHarness();
+  controller.pointerDown({ pointerId: 1, x: 100, y: 100, pointerType: 'touch' });
+  assert.equal(controller.pointerMove({ pointerId: 1, x: 160, y: 40 }), false);
+  assert.deepEqual(scroll, { left: 0, top: 0 });
+  controller.pointerEnd(1);
+  wait(400);
+  controller.toggle();
+  Object.assign(scroll, { left: 50, top: 60 });
+  controller.pointerDown({ pointerId: 2, x: 100, y: 100, pointerType: 'touch' });
+  assert.equal(controller.pointerMove({ pointerId: 2, x: 104, y: 100 }), false);
+  assert.deepEqual(scroll, { left: 50, top: 60 });
+  assert.equal(controller.pointerMove({ pointerId: 2, x: 130, y: 80 }), true);
+  assert.deepEqual(scroll, { left: 20, top: 80 });
+  assert.equal(controller.pointerEnd(2), true);
+  // 離した後は止まる。
+  assert.equal(controller.pointerMove({ pointerId: 2, x: 0, y: 0 }), false);
+  assert.deepEqual(scroll, { left: 20, top: 80 });
+  // 右ボタンでは動かさない。左ボタンのマウスは動かす。
+  controller.pointerDown({ pointerId: 3, x: 0, y: 0, pointerType: 'mouse', button: 2 });
+  assert.equal(controller.pointerMove({ pointerId: 3, x: 50, y: 50 }), false);
+  controller.pointerDown({ pointerId: 4, x: 0, y: 0, pointerType: 'mouse', button: 0 });
+  assert.equal(controller.pointerMove({ pointerId: 4, x: -20, y: 0 }), true);
+  assert.deepEqual(scroll, { left: 40, top: 80 });
+  // 2本目の指が触れたら移動をやめ、押しも数えない。
+  controller.pointerDown({ pointerId: 5, x: 0, y: 0, pointerType: 'touch' });
+  controller.pointerDown({ pointerId: 6, x: 50, y: 0, pointerType: 'touch', isPrimary: false });
+  assert.equal(controller.pointerMove({ pointerId: 5, x: 30, y: 30 }), false);
+  assert.equal(controller.pressMoved(), true);
+});
+
+test('2本指は1回の操作で1段だけ切り替え、ページの拡大へ渡さない', () => {
+  const { controller, applied } = zoomHarness();
+  const fingers = (gap) => [{ x: 100, y: 200 }, { x: 100 + gap, y: 200 }];
+  assert.equal(controller.touchMove([{ x: 0, y: 0 }]), false);
+  controller.touchStart(fingers(100));
+  assert.equal(controller.touchMove(fingers(115)), true);
+  assert.equal(applied.length, 0);
+  assert.equal(controller.touchMove(fingers(120)), true);
+  assert.deepEqual(applied, [['zoom', { x: 160, y: 200 }]]);
+  // 同じ操作の中で狭めても戻さない。
+  controller.touchMove(fingers(50));
+  assert.equal(applied.length, 1);
+  controller.touchEnd(1);
+  controller.touchStart(fingers(100));
+  controller.touchMove(fingers(90));
+  assert.equal(applied.length, 1);
+  controller.touchMove(fingers(84));
+  assert.deepEqual(applied.at(-1), ['fit', { x: 142, y: 200 }]);
+});
+
+test('Ctrl＋ホイールは一連の操作で1段、Ctrlなしは拡大中だけ動かす', () => {
+  const { controller, applied, scroll, wait } = zoomHarness();
+  assert.equal(controller.wheel({ ctrlKey: false, deltaY: 100 }), false);
+  assert.equal(controller.wheel({ ctrlKey: true, deltaY: -3 }, { x: 5, y: 6 }), true);
+  assert.deepEqual(applied, [['zoom', { x: 5, y: 6 }]]);
+  // 間をあけずに続く逆向きは同じ操作の一部として数えない。
+  wait(300);
+  controller.wheel({ ctrlKey: true, deltaY: 4 });
+  wait(300);
+  controller.wheel({ ctrlKey: true, deltaY: 4 });
+  assert.equal(applied.length, 1);
+  assert.equal(controller.wheel({ ctrlKey: false, deltaX: 3, deltaY: 2, deltaMode: 1 }), true);
+  assert.deepEqual(scroll, { left: 120, top: 80 });
+  controller.wheel({ ctrlKey: false, shiftKey: true, deltaY: 30 });
+  assert.deepEqual(scroll, { left: 150, top: 80 });
+  wait(450);
+  controller.wheel({ ctrlKey: true, deltaY: 2 });
+  assert.equal(controller.level(), 'fit');
+});
+
+test('＋／−で切り替え、拡大中は矢印キーで動かし、ブラウザーの拡大操作は奪わない', () => {
+  const { controller, applied, scroll } = zoomHarness();
+  assert.equal(controller.key({ key: 'ArrowRight' }), false);
+  assert.equal(controller.key({ key: '+', ctrlKey: true }), false);
+  assert.equal(controller.key({ key: '=', metaKey: true }), false);
+  assert.equal(applied.length, 0);
+  assert.equal(controller.key({ key: '+' }), true);
+  assert.deepEqual(applied, [['zoom', null]]);
+  assert.equal(controller.key({ key: 'ArrowRight' }), true);
+  assert.equal(controller.key({ key: 'ArrowDown' }), true);
+  assert.deepEqual(scroll, { left: 40, top: 40 });
+  assert.equal(controller.key({ key: 'Enter' }), false);
+  assert.equal(controller.key({ key: '-' }), true);
+  assert.equal(controller.level(), 'fit');
+});
+
+test('画像を読み込む前は切り替えない', () => {
+  let ready = false;
+  const { controller, applied, wait } = zoomHarness({ isReady: () => ready });
+  wait(400);
+  assert.equal(controller.toggle(), false);
+  controller.key({ key: '+' });
+  assert.equal(applied.length, 0);
+  ready = true;
+  assert.equal(controller.toggle(), true);
 });

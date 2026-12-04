@@ -75,9 +75,11 @@ def resize_image(content, resize_to, force_fit_width=False, never_stretch=False)
             import logging
             logging.info(f'the image size is too small. stretch it. ({size_x}, {size_y}) -> ({resize_x}, {resize_y})')
             image = image.resize((resize_x, resize_y))
+        elif force_fit_width:
+            # 高さを切り捨てても指定した横幅を保つ
+            image = image.resize((resize_x, max(1, resize_y)), Image.LANCZOS)
         else:
             # 縮小する場合は LANCZOS を使った方が高品質
-            #image = image.resize((resize_x, resize_y), resample=Image.LANCZOS)
             image.thumbnail((resize_x, resize_y), Image.LANCZOS)
 
     output = BytesIO()

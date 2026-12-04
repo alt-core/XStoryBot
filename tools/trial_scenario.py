@@ -17,8 +17,8 @@ from plugin.line.quick_reply import (
     SET_QUICK_REPLY_GUARD_CMDS, CLEAR_QUICK_REPLY_GUARD_CMDS, SHOW_QUICK_REPLY_CHOICES_CMDS,
 )
 from plugin.webchat.presenter import WebchatPresenter, register_runtime
-from plugin.webchat.errors import BotNotWebCompatible
-from plugin.webchat.interface import normalize_start_entries
+from plugin.webchat.errors import BotNotWebCompatible, InvalidWebchatConfiguration
+from plugin.webchat.interface import normalize_default_sender, normalize_start_entries
 
 
 class TrialBuildError(ValueError):
@@ -81,12 +81,21 @@ class PresentationHost:
     """署名・API設定を必要としない、既存presenterの小さな接続先。"""
 
     def __init__(self, params, media_url):
+        try:
+            self.default_sender = normalize_default_sender(params.get('default_sender'))
+        except InvalidWebchatConfiguration as error:
+            raise TrialBuildError(str(error)) from error
         self.sender_icon_urls = params.get('sender_icon_urls', {}) or {}
         if not isinstance(self.sender_icon_urls, dict):
             raise TrialBuildError('sender_icon_urlsはmappingにしてください')
         self.alt_text = params.get('alt_text', '選択可能な画像')
         self.reply_fallback_message = params.get('reply_fallback_message', '選択してください')
         self.validate_media_url = media_url
+        if self.default_sender is not None and self.default_sender in self.sender_icon_urls:
+            try:
+                self.validate_media_url(self.sender_icon_urls[self.default_sender])
+            except (ValueError, BotNotWebCompatible) as error:
+                raise TrialBuildError(str(error)) from error
         self._presenter = WebchatPresenter(self)
 
     @staticmethod
@@ -235,8 +244,10 @@ def compile_scenario(scenario, *, bot, params, constants, quick_reply, media_url
     if not isinstance(epoch, str) or not epoch or not isinstance(start, str) or not start:
         raise TrialBuildError('scenario_compatibility_epochとstart_actionを指定してください')
     entries = normalize_start_entries(params.get('start_entries'))
+    default_sender = host._presenter._sender(host.default_sender) if quick_reply.get('reset_keyword') else None
     result = {'schema_version': 1, 'bot': bot, 'epoch': epoch, 'start_action': start,
               **({'start_entries': entries} if entries else {}),
+              **({'default_sender': default_sender} if default_sender is not None else {}),
               'startup': scenario.startup_scene_title, 'scenes': scenes, 'blocks': blocks,
               'reset_keyword': quick_reply.get('reset_keyword', ''),
               'ignore_pattern': quick_reply.get('ignore_pattern') or None,

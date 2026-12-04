@@ -490,13 +490,48 @@ button, a, .composer { touch-action: manipulation; }
   z-index: 1000;
 }
 
-.media-viewer > img,
 .media-viewer > video {
   display: block;
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
 }
+
+/* 画像は枠の中で「全体」と「拡大」を切り替える。指の操作はページへ渡さず、移動は自前で行う。 */
+.image-zoom {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.image-zoom:focus { outline: none; }
+
+.image-zoom > img {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  max-height: 100%;
+  /* はみ出した時も先頭側へ移動できるよう、中央寄せはmarginで行う。 */
+  margin: auto;
+  object-fit: contain;
+  cursor: zoom-in;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.image-zoom.is-zoomed > img {
+  max-width: none;
+  max-height: none;
+  cursor: grab;
+}
+
+.image-zoom.is-dragging,
+.image-zoom.is-dragging > img { cursor: grabbing; }
 
 .media-viewer > video {
   width: 100%;
@@ -517,7 +552,8 @@ button, a, .composer { touch-action: manipulation; }
   padding: calc(3.5rem + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom);
 }
 
-.media-viewer-close {
+.media-viewer-close,
+.media-viewer-zoom {
   position: absolute;
   top: calc(0.625rem + env(safe-area-inset-top));
   right: calc(0.625rem + env(safe-area-inset-right));
@@ -534,6 +570,12 @@ button, a, .composer { touch-action: manipulation; }
   font-weight: 300;
   line-height: 1;
 }
+
+.media-viewer-zoom {
+  right: calc(3.875rem + env(safe-area-inset-right));
+}
+
+.media-viewer-zoom:disabled { opacity: 0.45; }
 
 .media-viewer.pointer-open .media-viewer-close:focus-visible {
   outline: none;
@@ -715,7 +757,8 @@ button, a, .composer { touch-action: manipulation; }
 
   #richmenu-toggle:hover { background: var(--pill-bg); }
 
-  .media-viewer-close:hover {
+  .media-viewer-close:hover,
+  .media-viewer-zoom:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.24);
   }
 }
