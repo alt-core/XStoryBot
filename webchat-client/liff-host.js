@@ -43,30 +43,38 @@ const isEnvelope = (data) => data?.protocol === PROTOCOL && data?.version === VE
 let nextId = 0;
 const identifier = () => `${Date.now()}-${++nextId}-${Math.random().toString(36).slice(2)}`;
 
-const httpUrl = (value) => {
+const startsAtRoot = (value) => typeof value === 'string' && value.startsWith('/');
+
+const httpUrl = (value, currentOrigin = globalThis.window?.location?.origin) => {
   try {
-    const url = new URL(value);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error();
+    const relative = startsAtRoot(value);
+    if (relative && (value.startsWith('//') || /[\s\\\x00-\x1f\x7f\u0085]/.test(value))) throw new Error();
+    const url = new URL(value, relative ? currentOrigin : undefined);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password
+        || (relative && url.origin !== currentOrigin)) throw new Error();
     return url;
   } catch (error) {
     throw new BridgeError('invalid-input', { cause: error });
   }
 };
 
-export function findLiffApp(href, apps) {
-  return resolveLiffLink(href, apps)?.app || null;
+export function findLiffApp(href, apps, currentOrigin) {
+  return resolveLiffLink(href, apps, currentOrigin)?.app || null;
 }
 
 // URLの読み替えと所属判定を共用し、APIへ渡すapp.urlは登録値のまま保つ。
-export function resolveLiffLink(href, apps) {
+export function resolveLiffLink(href, apps, currentOrigin) {
   let source;
-  try { source = httpUrl(href); }
+  try { source = httpUrl(href, currentOrigin); }
   catch (_error) { return null; }
+  const relativeLink = startsAtRoot(href);
   let best = null;
   let bestLength = -1;
   for (const app of apps) {
     try {
-      const candidate = httpUrl(app.url);
+      const relativeApp = startsAtRoot(app.url);
+      if (relativeLink && !relativeApp) continue;
+      const candidate = httpUrl(app.url, currentOrigin);
       let url = source;
       const alias = `/${app.liff_id}`;
       if (app.liff_id && source.origin === 'https://liff.line.me'
@@ -80,9 +88,11 @@ export function resolveLiffLink(href, apps) {
       const base = candidate.pathname.replace(/\/$/, '');
       const matches = url.pathname === candidate.pathname || (app.match === 'prefix'
         && (url.pathname === base || url.pathname.startsWith(`${base}/`)));
-      if (url.origin === candidate.origin && matches && candidate.pathname.length > bestLength) {
+      const length = candidate.pathname.length;
+      const preferAbsolute = length === bestLength && !relativeApp && startsAtRoot(best?.app.url);
+      if (url.origin === candidate.origin && matches && (length > bestLength || preferAbsolute)) {
         best = { app, url: url.href };
-        bestLength = candidate.pathname.length;
+        bestLength = length;
       }
     } catch (_error) { /* 不正な登録値は候補にしない。 */ }
   }

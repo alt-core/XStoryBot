@@ -1,5 +1,5 @@
 import { createWebchatClient, WebchatClientError } from '../../webchat-client/index.js';
-import { attachLiffFrame, findLiffApp, resolveLiffLink } from '../../webchat-client/liff-host.js';
+import { attachLiffFrame, resolveLiffLink } from '../../webchat-client/liff-host.js';
 import {
   IMAGE_ZOOM_SCALE,
   anchoredScroll,
@@ -442,7 +442,8 @@ const openMediaViewer = (message, trigger, pointerOpened) => {
 
 const openLinkViewer = (href, label, trigger, pointerOpened) => {
   if (mediaViewer.hasAttribute('open')) return;
-  const resolved = resolveLiffLink(href, client.getSnapshot().liffApps);
+  const resolved = resolveLiffLink(href, client.getSnapshot().liffApps, location.origin);
+  if (!resolved && href.startsWith('/')) return;
   if (resolved && (actionLock || client.getSnapshot().status === 'sending')) return;
   const frame = document.createElement('iframe');
   frame.className = 'link-viewer-frame';
@@ -550,9 +551,10 @@ const linkAttributes = (link, href, external = false) => {
 
 const uriControl = (action, className, hideLabel = false) => {
   const label = action.label || action.href || 'リンク';
-  const liffApp = findLiffApp(action.href, client.getSnapshot().liffApps);
-  const targetMode = classifyUriTarget(action.href, location.origin);
-  const mode = liffApp && targetMode === 'blocked' ? 'embedded' : targetMode;
+  const resolved = resolveLiffLink(action.href, client.getSnapshot().liffApps, location.origin);
+  const href = resolved && action.href.startsWith('/') ? resolved.url : action.href;
+  const targetMode = classifyUriTarget(href, location.origin);
+  const mode = resolved && targetMode === 'blocked' ? 'embedded' : targetMode;
   let control;
   if (mode === 'embedded') {
     control = document.createElement('button');
@@ -563,7 +565,7 @@ const uriControl = (action, className, hideLabel = false) => {
     });
   } else if (mode === 'external' || mode === 'native') {
     control = document.createElement('a');
-    linkAttributes(control, action.href, mode === 'external');
+    linkAttributes(control, href, mode === 'external');
   } else {
     control = document.createElement('button');
     control.type = 'button';

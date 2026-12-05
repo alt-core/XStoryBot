@@ -108,7 +108,8 @@ def chat(bot_name):
     if not interface.allow_external_media:
         media_sources = ''
     frame_sources = ' '.join({interface._origin(app['url'])
-                              for app in interface.liff_apps.values()})
+                              for app in interface.liff_apps.values()
+                              if not app['url'].startswith('/')})
     return static_file(
         'index.html',
         root='static/webchat',

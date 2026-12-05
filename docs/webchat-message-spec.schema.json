@@ -110,7 +110,7 @@
         "text": { "type": "string" },
         "token": { "type": "string" },
         "echo_text": { "type": ["string", "null"] },
-        "href": { "type": "string", "format": "uri" }
+        "href": { "type": "string", "format": "uri-reference" }
       },
       "oneOf": [
         {

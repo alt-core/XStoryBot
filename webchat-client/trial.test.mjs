@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createTrialRuntime } from './trial-runtime.js';
 import { createTrialClient } from './trial.js';
+import { resolveLiffLink } from './liff-host.js';
 
 const fixture = name => JSON.parse(readFileSync(new URL(`../tests/fixtures/trial/${name}.json`, import.meta.url), 'utf8'));
 const base = fixture('program');
@@ -177,6 +178,49 @@ test('静的JSON一件の取得だけで会話・LIFF・履歴削除を処理で
     await client.sendPostback(active.at(-1).quick_replies[1].token);
     assert.deepEqual(client.getSnapshot().messages.map(message => message.text), ['右の道', '到着しました']);
     await client.reset();
+    assert.equal(requests, 1);
+  } finally { client.destroy(); }
+});
+
+test('CDNの体験版JSONでもLIFF登録パスを保ち、素材と非LIFFリンクは配信元で解決する', async () => {
+  const displayOrigin = 'https://chat.example.test';
+  const programUrl = 'https://static.example.test/game/assets/revision/scenario.json';
+  const hrefs = ['/menu/words/?id=1#item', `${displayOrigin}/menu/words/?id=1#item`,
+    '/help/', '../../manual.html', 'https://other.example.test/help'];
+  const message = { type: 'image', role: 'assistant', sender: null,
+    original_url: '../../media/picture.png', preview_url: '../../media/preview.png', alt: '人工の画像',
+    quick_replies: hrefs.map((href, index) => ({ type: 'uri', label: String(index), href })) };
+  const program = smallProgram([{ op: 'emit', messages: [message] }]);
+  program.liff_apps = {
+    menu: { bot: program.bot, url: '/menu/', match: 'prefix' },
+    absolute: { bot: program.bot, url: `${displayOrigin}/menu/`, match: 'prefix' },
+  };
+  program.scenes['demo/'].rules.push({ test: { kind: 'exact', value: '##liff.open' }, block: 'open' });
+  program.blocks.open = { ops: [emit('{"event":"open"}')], next: null };
+  let requests = 0;
+  const client = createTrialClient({ bot: program.bot, programUrl, storage: 'memory', fetch: async url => {
+    assert.equal(url, programUrl);
+    requests++;
+    return new Response(JSON.stringify(program));
+  } });
+  try {
+    await client.start();
+    const snapshot = client.getSnapshot();
+    assert.equal(snapshot.liffApps[0].url, '/menu/');
+    assert.equal(snapshot.liffApps[1].url, `${displayOrigin}/menu/`);
+    const shown = snapshot.messages[0];
+    assert.equal(shown.original_url, new URL(message.original_url, programUrl).href);
+    assert.equal(shown.preview_url, new URL(message.preview_url, programUrl).href);
+    const links = shown.quick_replies.map(action => action.href);
+    assert.deepEqual(links, [hrefs[0], ...hrefs.slice(1).map(href => new URL(href, programUrl).href)]);
+    const relative = resolveLiffLink(links[0], snapshot.liffApps, displayOrigin);
+    const absolute = resolveLiffLink(links[1], snapshot.liffApps, displayOrigin);
+    assert.equal(relative.app.id, 'menu');
+    assert.equal(relative.app.url, '/menu/');
+    assert.equal(relative.url, `${displayOrigin}${hrefs[0]}`);
+    assert.equal(absolute.app.id, 'absolute');
+    assert.deepEqual(await client.requestLiff(relative.app, 'open'), ['{"event":"open"}']);
+    assert.deepEqual(await client.requestLiff(absolute.app, 'open'), ['{"event":"open"}']);
     assert.equal(requests, 1);
   } finally { client.destroy(); }
 });

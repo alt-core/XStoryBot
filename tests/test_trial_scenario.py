@@ -62,6 +62,20 @@ class TrialScenarioTest(unittest.TestCase):
     def test_書出し結果が共有fixtureと一致する(self):
         self.assertEqual(json.loads((FIXTURES / 'program.json').read_text()), self.compile())
 
+    def test_体験版の台本ボタンも登録パスでLIFFを開く(self):
+        href = '/menu/words/#item'
+        tables = [['体験版', [
+            [self.params['start_action'], '@button', '選択してください'],
+            ['', '', '開く', href],
+        ]]]
+        apps = {'menu': {'bot': 'bot', 'url': '/menu/', 'match': 'prefix'}}
+        program = self.compile(tables=tables, params={**self.params, 'liff_apps': apps})
+        self.assertEqual(apps, program['liff_apps'])
+        buttons = [message for block in program['blocks'].values()
+                   for op in block['ops'] for message in op.get('messages', ())
+                   if message['type'] == 'button']
+        self.assertEqual([{'type': 'uri', 'label': '開く', 'href': href}], buttons[0]['actions'])
+
     def test_名前付き入口を書き出し固定actionの参照も検査する(self):
         entries = {'help': {'action': '#help', 'echo': '説明を読む'}}
         program = self.compile(params={**self.params, 'start_entries': entries})

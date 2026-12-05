@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { findLiffApp, resolveLiffLink } from '../webchat-client/liff-host.js';
+import { resolveLiffLink } from '../webchat-client/liff-host.js';
 
 import {
   IMAGE_ZOOM_SCALE,
@@ -56,9 +56,10 @@ test('全画面遷移は明示的に許可した登録アプリのiframeだけ�
   ];
   let shown;
   const document = { createElement: () => ({ setAttribute(name, value) { this[name] = value; } }) };
-  const open = new Function('document', 'client', 'resolveLiffLink', 'attachLiffFrame', 'mediaViewer',
+  const open = new Function('document', 'client', 'location', 'resolveLiffLink', 'attachLiffFrame', 'mediaViewer',
     'showMediaViewer', 'closeMediaViewer', `let actionLock = false, liffConnection;\n${source.slice(start, end)}\nreturn openLinkViewer;`)(
-    document, { getSnapshot: () => ({ liffApps: apps, status: 'ready' }) }, resolveLiffLink,
+    document, { getSnapshot: () => ({ liffApps: apps, status: 'ready' }) },
+    { origin: 'https://chat.example.test' }, resolveLiffLink,
     () => ({}), { hasAttribute: () => false }, frame => { shown = frame; }, () => {});
   for (const app of [...apps, { id: 'unregistered', url: 'https://other.example.test/page' }]) {
     open(app.url, '開く', null, false);
@@ -92,25 +93,30 @@ test('登録LIFFでも外部指定を優先し、通常リンクとlocal HTTPの
   const apps = [
     { id: 'room', url: 'https://pages.example.test/app/', liff_id: '123-room', match: 'prefix' },
     { id: 'local', url: 'http://127.0.0.1:8766/app/' },
+    { id: 'relative', url: '/room/', match: 'prefix' },
   ];
   const document = { createElement: (tag) => ({ tag, dataset: {}, setAttribute() {}, addEventListener() {} }) };
-  const uriControl = new Function('document', 'client', 'findLiffApp', 'classifyUriTarget', 'location',
+  const origin = 'http://127.0.0.1:8765';
+  const uriControl = new Function('document', 'client', 'resolveLiffLink', 'classifyUriTarget', 'location',
     `${source.slice(start, end)}\nreturn uriControl;`)(document, { getSnapshot: () => ({ liffApps: apps }) },
-    findLiffApp, classifyUriTarget, { origin: 'http://127.0.0.1:8765' });
+    resolveLiffLink, classifyUriTarget, { origin });
   for (const [href, mode] of [
     ['https://pages.example.test/app/words/?openExternalBrowser=1#item', 'external'],
     ['https://liff.line.me/123-room/words/?openExternalBrowser=1#item', 'external'],
     ['http://127.0.0.1:8766/app/?openExternalBrowser=1', 'external'],
+    ['/room/words/?openExternalBrowser=1#item', 'external'],
     ['https://pages.example.test/app/words/', 'embedded'],
     ['https://liff.line.me/123-room/words/', 'embedded'],
     ['http://127.0.0.1:8766/app/', 'embedded'],
+    ['/room/words/', 'embedded'],
+    ['/unregistered/', 'blocked'],
     ['http://127.0.0.1:8766/unregistered/', 'blocked'],
   ]) {
     const control = uriControl({ type: 'uri', href, label: '開く' }, 'card-action');
     assert.equal(control.dataset.linkMode, mode, href);
     assert.equal(control.tag, mode === 'external' ? 'a' : 'button', href);
     if (mode === 'external') {
-      assert.equal(control.href, href);
+      assert.equal(control.href, href.startsWith('/') ? origin + href : href);
       assert.equal(control.target, '_blank');
       assert.equal(control.rel, 'noopener noreferrer');
     }

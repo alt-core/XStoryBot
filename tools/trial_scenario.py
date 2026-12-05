@@ -90,6 +90,7 @@ class PresentationHost:
             raise TrialBuildError('sender_icon_urlsはmappingにしてください')
         self.alt_text = params.get('alt_text', '選択可能な画像')
         self.reply_fallback_message = params.get('reply_fallback_message', '選択してください')
+        self.liff_apps = params.get('liff_apps') or {}
         self.validate_media_url = media_url
         if self.default_sender is not None and self.default_sender in self.sender_icon_urls:
             try:

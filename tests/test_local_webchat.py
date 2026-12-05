@@ -188,6 +188,12 @@ class LocalWebchatTest(unittest.TestCase):
             self.assertEqual(403, client.get('/chat/bot', headers=headers, expect_errors=True).status_int)
 
     def test_実app_webchatでCSPとAPIのOrigin検査を維持する(self):
+        interfaces = self.config['bots']['bot']['interfaces']
+        interfaces[1]['params']['liff_apps'] = {
+            'relative': {'bot': 'bot', 'url': '/menu/'},
+            'absolute': {'bot': 'bot', 'url': 'https://liff.example.test/menu/'},
+        }
+        interfaces.append({'type': 'liff', 'params': {'allow_origin': ORIGIN}})
         prepared = self._prepare()
         snapshot = self.root / 'serve-settings.yaml'
         snapshot.write_text(json.dumps({'*': prepared}), encoding='utf-8')
@@ -229,6 +235,8 @@ print(json.dumps({'page': page.status_int, 'csp': page.headers['Content-Security
         self.assertEqual((200, 204, 403), (actual['page'], actual['options'], actual['without_origin']))
         for directive in ('img-src', 'media-src'):
             self.assertEqual("'self'", actual['csp'].split(directive, 1)[1].split(';', 1)[0].strip())
+        self.assertEqual("'self' https: https://liff.example.test",
+                         actual['csp'].split('frame-src', 1)[1].strip())
         self.assertEqual({
             '/static/webchat/style.css', '/static/webchat/app.js',
             '/static/webchat/ui_logic.mjs', '/webchat-client/index.js', '/webchat-client/liff-host.js',

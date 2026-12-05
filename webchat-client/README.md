@@ -70,6 +70,8 @@ Svelte例はtext送受信だけを示す最小例です。Quick Reply、Button�
 
 `@xstorybot/webchat-client/liff-host`は親Webchat用の接続処理です。`resolveLiffLink()`で登録ページと表示URLを選び、`attachLiffFrame()`へ`requestLiff()`・通常発話・閉じる処理を渡します。セーブとAPI通信は親Webchatが管理します。
 
+ルートからのパスで登録したLIFFは親画面のオリジンで表示し、`requestLiff()`には返された`app`をそのまま渡します。`findLiffApp()`と`resolveLiffLink()`には照合に使うオリジンを第3引数で渡せます。省略時は現在の画面のオリジンを使います。
+
 ページ側の接続実装はページのアプリケーションで管理します。HTTP・postMessageの契約と設定は[LIFF連携仕様](../docs/liff-webchat-api.md)を参照してください。同梱の確認ページはprotocol検証用で、ページ側SDKではありません。
 
 ## API不要の体験版

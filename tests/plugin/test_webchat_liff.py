@@ -101,6 +101,33 @@ class WebchatLiffTest(unittest.TestCase):
         selected = fixture_module.WebchatRuntimeE2ETest._turn({'type': 'postback', 'postback_token': choice}, second['state_token'])
         self.assertEqual(200, selected.status_int)
 
+    def test_登録パスから台本ボタンを作り登録値でLIFF操作を照合する(self):
+        path = '/作品/menu/'
+        href = '/%E4%BD%9C%E5%93%81/menu/words/?id=1#item'
+        outside = '/作品/menus/'
+        parent_path = '/作品/menu/%2e%2e/'
+        self.interface = WebchatInterface('bot', {**self.interface.params, 'liff_apps': {
+            'menu': {'bot': 'menu', 'url': path, 'match': 'prefix'},
+        }})
+        self.root.interfaces['webchat'] = self.interface
+        self.root.scenario = fixture_module.WebchatRuntimeE2ETest.scenario_module.ScenarioBuilder.build_from_table([
+            ['##line.follow', '@button', '選択してください'],
+            ['', '', '開く', href],
+            ['', '', '別のパス', outside],
+            ['', '', '親のパス', parent_path],
+        ], version=3)
+
+        started = self.start()
+        self.assertEqual([{'id': 'menu', 'url': path, 'match': 'prefix'}], started['liff_apps'])
+        self.assertEqual([
+            {'type': 'uri', 'label': '開く', 'href': href},
+            {'type': 'message', 'label': '別のパス', 'text': outside},
+            {'type': 'message', 'label': '親のパス', 'text': parent_path},
+        ], started['messages'][0]['actions'])
+        token = started['state_token']
+        self.assertEqual(400, self.call(token, app_url='https://chat.example.test' + path).status_int)
+        self.assertEqual(['{"count":1}'], self.call(token, app_url=path).json['liff_result'])
+
     def test_forwardは現在Botの処理完了後に実行し他の保存を残す(self):
         first = self.call(self.start()['state_token']).json
         result = fixture_module.WebchatRuntimeE2ETest._turn({'type': 'text', 'text': 'chain'}, first['state_token']).json
@@ -253,7 +280,9 @@ class WebchatLiffTest(unittest.TestCase):
 
     def test_接続設定の不正URLと重複ページを起動前に拒否する(self):
         for url in ('http://pages.example.test/menu', 'javascript:alert(1)',
-                    'https://name:secret@pages.example.test/menu', 'https://[broken'):
+                    'https://name:secret@pages.example.test/menu', 'https://[broken',
+                    'menu/', '//pages.example.test/menu/', '/\\menu/', '/\tmenu/',
+                    '/menu /', '/menu/?id=1', '/menu/#item'):
             with self.subTest(url=url), self.assertRaises(InvalidWebchatConfiguration):
                 WebchatInterface('bot', {**self.interface.params, 'liff_apps': {
                     'menu': {'bot': 'menu', 'url': url},
@@ -262,6 +291,11 @@ class WebchatLiffTest(unittest.TestCase):
             WebchatInterface('bot', {**self.interface.params, 'liff_apps': {
                 'first': {'bot': 'menu', 'url': PAGE},
                 'second': {'bot': 'menu', 'url': PAGE + '?different=1'},
+            }})
+        with self.assertRaises(InvalidWebchatConfiguration):
+            WebchatInterface('bot', {**self.interface.params, 'liff_apps': {
+                'first': {'bot': 'menu', 'url': '/menu/'},
+                'second': {'bot': 'menu', 'url': '/menu/sub/..'},
             }})
 
     def test_自己Botで状態とメニューを共有し入口だけ任意に無視する(self):

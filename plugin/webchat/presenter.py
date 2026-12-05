@@ -14,6 +14,7 @@ from plugin.line.command_names import (
     RICHMENU_CMDS,
 )
 from plugin.webchat.errors import BotNotWebCompatible
+from plugin.webchat.liff_url import matches_relative_liff_path
 
 
 def _safe_get(values, index, default=None):
@@ -77,7 +78,9 @@ class WebchatPresenter:
                 raise BotNotWebCompatible('postback labelが不正です')
             return self.interface.make_postback_action(
                 context, label, resolved, value or None)
-        if self._is_safe_uri(value):
+        is_uri = (matches_relative_liff_path(value, self.interface.liff_apps)
+                  if value.startswith('/') else self._is_safe_uri(value))
+        if is_uri:
             return {'type': 'uri', 'label': label, 'href': value}
         if re.match(r'^[#*]', value):
             return self.interface.make_postback_action(

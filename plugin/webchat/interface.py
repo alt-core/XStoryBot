@@ -22,6 +22,7 @@ from plugin.webchat.errors import (
     InvalidStartEntry,
     InvalidWebchatConfiguration,
 )
+from plugin.webchat.liff_url import relative_liff_path
 from plugin.webchat.presenter import WebchatPresenter, register_runtime
 from plugin.webchat.token import (
     BUNDLE_VERSION,
@@ -131,18 +132,27 @@ def normalize_liff_apps(apps, allow_local_http=False):
             raise InvalidWebchatConfiguration('LIFFページにはurlとbotを指定してください')
         if 'allow_top_navigation' in app and not isinstance(app['allow_top_navigation'], bool):
             raise InvalidWebchatConfiguration('allow_top_navigationはtrueまたはfalseで指定してください')
-        try:
-            parsed = urlsplit(app['url'])
-            origin = _format_origin(parsed)
-        except (ValueError, InvalidWebchatConfiguration) as error:
-            raise InvalidWebchatConfiguration('LIFFページのURLが不正です') from error
-        local_http = (allow_local_http and parsed.scheme == 'http'
-                      and parsed.hostname == '127.0.0.1' and parsed.port is not None)
-        if (not parsed.hostname or (parsed.scheme != 'https' and not local_http)
-                or parsed.username is not None or parsed.password is not None
-                or '\\' in app['url'] or any(c.isspace() or ord(c) < 32 for c in app['url'])):
-            raise InvalidWebchatConfiguration('LIFFページにはHTTPS URLを指定してください')
-        page = (origin, parsed.path or '/')
+        url = app['url']
+        if url.startswith('/'):
+            path = relative_liff_path(url)
+            if path is None or '?' in url or '#' in url:
+                raise InvalidWebchatConfiguration('LIFFページには/で始まる同一オリジンのパスを指定してください')
+            page = (None, path)
+        else:
+            try:
+                parsed = urlsplit(url)
+                origin = _format_origin(parsed)
+            except (ValueError, InvalidWebchatConfiguration) as error:
+                raise InvalidWebchatConfiguration('LIFFページのURLが不正です') from error
+            local_http = (allow_local_http and parsed.scheme == 'http'
+                          and parsed.hostname == '127.0.0.1' and parsed.port is not None)
+            if (not parsed.hostname or (parsed.scheme != 'https' and not local_http)
+                    or parsed.username is not None or parsed.password is not None
+                    or '\\' in url or any(c.isspace() or ord(c) < 32 for c in url)):
+                raise InvalidWebchatConfiguration('LIFFページにはHTTPS URLを指定してください')
+            path = parsed.path or '/'
+            page = (origin, path)
+            url = urlunsplit((parsed.scheme, origin.split('://', 1)[1], path, parsed.query, parsed.fragment))
         if page in pages:
             raise InvalidWebchatConfiguration('同じLIFFページのoriginとpathを重複登録できません')
         pages.add(page)
@@ -156,8 +166,7 @@ def normalize_liff_apps(apps, allow_local_http=False):
                 raise InvalidWebchatConfiguration('liff_idは重複しないLIFF IDを指定してください')
             liff_ids.add(liff_id)
         result[name] = {
-            'url': urlunsplit((parsed.scheme, origin.split('://', 1)[1],
-                              parsed.path or '/', parsed.query, parsed.fragment)),
+            'url': url,
             'bot': app['bot'],
             **({'match': matching} if matching != 'exact' else {}),
             **({'liff_id': liff_id} if liff_id is not None else {}),

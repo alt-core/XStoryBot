@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { attachLiffFrame, findLiffApp, resolveLiffLink } from './liff-host.js';
 
 const childOrigin = 'https://pages.example.test';
+const chatOrigin = 'https://chat.example.test';
 const app = { id: 'menu', url: `${childOrigin}/menu/` };
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const deferred = () => {
@@ -12,26 +13,27 @@ const deferred = () => {
 };
 
 // ページ側SDKを使わず、公開protocolのmessageで親の動作を確認する。
-function host(callbacks = {}) {
+function host({ request, registration = app, origin = childOrigin } = {}) {
   const original = globalThis.window;
   const window = new EventTarget();
+  window.location = { origin: chatOrigin };
   const replies = [];
   const calls = [];
-  const page = { postMessage(data, origin) {
-    assert.equal(origin, childOrigin);
+  const page = { postMessage(data, targetOrigin) {
+    assert.equal(targetOrigin, origin);
     replies.push(structuredClone(data));
   } };
   globalThis.window = window;
   let connection;
   connection = attachLiffFrame({ contentWindow: page }, {
-    app,
-    request: async action => { calls.push(['request', action]); return callbacks.request ? callbacks.request(action) : [action]; },
+    app: registration,
+    request: async action => { calls.push(['request', action]); return request ? request(action) : [action]; },
     sendText: async text => { calls.push(['text', text]); },
     close: () => { calls.push(['close']); connection.destroy(); },
   });
-  const send = (data, origin = childOrigin, source = page) => {
+  const send = (data, senderOrigin = origin, source = page) => {
     const event = new Event('message');
-    Object.assign(event, { data: { protocol: 'xstorybot-liff', version: 1, ...data }, origin, source });
+    Object.assign(event, { data: { protocol: 'xstorybot-liff', version: 1, ...data }, origin: senderOrigin, source });
     window.dispatchEvent(event);
   };
   let sequence = 0;
@@ -80,6 +82,18 @@ test('別origin・別frame・旧session・異なるprotocolを拒否する', asy
     await flush();
     assert.equal(h.replies.at(-1).error.code, 'invalid-input');
     assert.equal(h.calls.length, 0);
+  } finally { h.cleanup(); }
+});
+
+test('パスで登録したページは親画面と同じオリジンのiframeとだけ接続する', async () => {
+  const h = host({ registration: { id: 'menu', url: '/menu/' }, origin: chatOrigin });
+  try {
+    h.send({ type: 'connect', id: 'other-origin' }, childOrigin);
+    assert.equal(h.replies.length, 0);
+    const session = h.connect();
+    h.send({ type: 'invoke', id: 'menu', session, method: 'request', args: { action: 'open' } });
+    await flush();
+    assert.deepEqual(h.replies.at(-1).value, ['open']);
   } finally { h.cleanup(); }
 });
 
@@ -186,4 +200,33 @@ test('登録ページはorigin・pathと境界で選び、LIFF URLの追加情�
   assert.equal(resolveLiffLink('https://liff.line.me/123-room', [root]).url, root.url);
   assert.equal(findLiffApp('https://other.example.test/app/', [root]), null);
   assert.equal(findLiffApp(childOrigin + '/app/../outside/', [root]), null);
+});
+
+test('登録パスを表示中のオリジンで解決し、登録値と起動リンクの情報を保つ', () => {
+  const relative = { id: 'menu', url: '/menu/', match: 'prefix' };
+  const href = '/menu/words/?id=1#item';
+  for (const origin of [chatOrigin, 'https://preview.example.test']) {
+    assert.deepEqual(resolveLiffLink(href, [relative], origin), { app: relative, url: origin + href });
+    assert.equal(findLiffApp(origin + href, [relative], origin), relative);
+    assert.equal(findLiffApp(childOrigin + href, [relative], origin), null);
+    assert.equal(findLiffApp('/menus/', [relative], origin), null);
+    assert.equal(findLiffApp(href, [{ ...relative, match: 'exact' }], origin), null);
+  }
+  const alias = { ...relative, liff_id: '123-menu' };
+  assert.deepEqual(resolveLiffLink('https://liff.line.me/123-menu/words/?id=1#item', [alias], chatOrigin),
+    { app: alias, url: chatOrigin + href });
+  for (const url of ['//chat.example.test/menu/', '/\\menu/', '/\tmenu/']) {
+    assert.equal(findLiffApp(url, [relative], chatOrigin), null);
+    assert.equal(findLiffApp(href, [{ ...relative, url }], chatOrigin), null);
+  }
+});
+
+test('パスの起動リンクはパスの登録を選び、同じ候補なら絶対の起動リンクは絶対登録を優先する', () => {
+  const relative = { id: 'path', url: '/menu/' };
+  const absolute = { id: 'url', url: chatOrigin + '/menu/' };
+  for (const apps of [[relative, absolute], [absolute, relative]]) {
+    assert.equal(findLiffApp(relative.url, apps, chatOrigin), relative);
+    assert.equal(findLiffApp(absolute.url, apps, chatOrigin), absolute);
+  }
+  assert.equal(findLiffApp(relative.url, [absolute], chatOrigin), null);
 });

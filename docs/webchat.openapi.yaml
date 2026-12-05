@@ -158,8 +158,8 @@ components:
           description: 登録されたLIFFページの識別子。
         app_url:
           type: string
-          format: uri
-          description: liff_appsで受け取ったURL。設定変更後の古いページを拒否するために照合する。
+          format: uri-reference
+          description: liff_appsで受け取った絶対URLまたはルートからのパス。設定変更後の古いページを拒否するために照合する。
         action:
           type: string
           description: LIFF用Botのaction_prefixを除いた内部action。
@@ -267,7 +267,8 @@ components:
                 type: string
               url:
                 type: string
-                format: uri
+                format: uri-reference
+                description: 絶対URLまたはWebchatと同一オリジンのルートからのパス。
               match:
                 type: string
                 enum: [exact, prefix]

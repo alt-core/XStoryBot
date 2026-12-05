@@ -108,7 +108,13 @@ bots:
 
 会話とページで同じ進行を共有する場合は、`liff_apps.menu.bot: story`とし、story自身に`liff`も設定します。フラグだけでなく現在のシーンも共有します。LIFF操作中の`$$service_name`は両環境とも`liff`です。
 
+WebchatとLIFFを同じオリジンに配置する場合は、`url: /works/story/liff/`のようにルートからのパスで登録できます。登録には`//`で始まる参照、クエリ、フラグメントを使えません。Webchatは表示中の画面のオリジンでパスを解決し、APIに送る`app_url`には登録したパスを使います。XStoryLIFFは`VITE_WEBCHAT_ORIGIN=self`でビルドします。
+
+同じオリジンに置くLIFFは、Webchat本体と同じように運営者が管理し、信頼できるページに限ります。同じオリジンのLIFFからは親画面やブラウザーに保存された進行にアクセスでき、パスを分けても権限は分かれません。第三者が管理するページや利用者がアップロードしたHTMLは、別のオリジンで配信してください。
+
 `match`の既定は`exact`で、同じorigin・pathのリンクを対象とします。queryとfragmentは一致判定に使わず、ページへ引き継ぎます。`prefix`では登録パスとその配下を対象にします。`/menu/`が`/menus/`へ誤一致することはありません。複数候補では最長の登録パスを選びます。
+
+Webchatの台本ボタンには、パスで登録したLIFFのパスを直接書けます。例えば上の登録に`match: prefix`を付けると、`/works/story/liff/words/?id=1#item`で配下のページを開けます。この起動方法では`liff_id`は省略できます。登録に一致しないパスは従来どおり発話として扱います。同じ表示URLにパスと絶対URLの登録がある場合、パスで書いた台本ボタンはパスの登録を使い、絶対URLで書いたボタンから長さが同じ候補に一致した場合は絶対URLの登録を優先します。
 
 `liff_id`は任意です。指定すると、例えば`https://liff.line.me/YOUR_LIFF_ID/words/?id=1#item`を`https://pages.example.com/menu/words/?id=1#item`へ読み替えます。登録URLのqueryへリンク側のqueryを追加し、深いリンクにもmatchの規則を適用します。LINEは元のLIFF URLで起動します。[LINEのリダイレクト仕様](https://developers.line.biz/en/docs/liff/opening-liff-app/)
 
