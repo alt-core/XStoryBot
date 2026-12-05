@@ -3,8 +3,8 @@
 :root {
   color-scheme: light dark;
   --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI",
-      Roboto, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP",
-      Meiryo, system-ui, sans-serif;
+      "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP",
+      Meiryo, sans-serif;
   --bg: #edeff4;
   --surface: #ffffff;
   --surface-2: #f6f7f9;
