@@ -220,6 +220,18 @@ export XSBOT_AWS_ALARMS_ENABLED=false
 
 API、action・group・buildのworkerで同じECR imageを共用するため、スクリプトはDockerで一度だけ`linux/amd64` imageをbuild/pushし、`ImageUri`をSAMへ渡します。同一imageの再buildを避けるため`sam build`は実行しません。imageにはAWS向けの依存だけが入り、Twilio／Pusher pluginを使う場合は`XSBOT_EXTRA_REQUIREMENTS=requirements-optional.txt`を設定してから実行します。
 
+任意の`XSBOT_AWS_TAGS='Project=example Environment=stg'`をexportすると、stackのタグとしてSAMの`--tags`へ渡します。半角スペースで`Key=Value`を区切り、各タグには空でないキー・値と1つの`=`が必要です。キーの重複、先頭・末尾のスペース、タブ・改行、引用符・バックスラッシュは拒否します。キー・値に半角スペースを含むタグは指定できません。例の外側の引用符はシェル代入用で、値には含めません。未設定・空文字では`--tags`を省略します。指定したタグはstackのタグ全体を置き換え、既存タグとは統合しません。SAMは`--tags`がないときも空のタグ一覧を送るため、タグを付けたstackを未設定のままデプロイすると既存のタグは外れます。タグを使うstackでは、毎回同じ値を指定してください。
+
+`XSBOT_AWS_CHANGE_SET_MODE`でchange setの扱いを選べます。未設定時は`confirm`で、空文字は指定できません。タグ・modeの入力が不正な場合は、CLIを呼ぶ前に停止します。
+
+| 値 | 動作 |
+|---|---|
+| `confirm` | change setを表示し、確認してから適用する |
+| `execute` | 確認なしで適用する |
+| `review` | imageのbuild・ECR push、テンプレート送信、change setの作成・表示まで行い、適用と末尾のOutputs取得を行わず終了する |
+
+新規stackの`review`では、stackは`REVIEW_IN_PROGRESS`になります。確認した同じchange setを適用する場合は、AWSに表示された対象を実行してください。スクリプトを再呼出しすると、別のchange setを作ります。SAMの`samconfig`設定は引き続き有効なので、`execute`を使う場合は`no_execute_changeset=true`などの競合設定を残さないでください。
+
 #### 非同期処理の運用
 
 非同期呼出しの202応答は登録受付であり、実行・送信の成功ではありません。action・groupの関数エラーは2回再試行し、失敗を既存DLQへ送ります。そのeventの保持期限は1時間で、一連の物語やグループ配信全体の完了期限ではありません。throttleやLambda側のsystem errorは別のbackoffで再試行します。buildは関数エラーを自動再試行せず、保持期限を900秒とし、関数エラー・期限切れを同じDLQへ送ります。台本の文法エラー等は通常の失敗結果として管理画面へ返し、DLQには入りません。関数エラーの再試行0でも、同じeventの重複配送がない保証ではありません。workerの同時実行上限を0にするとeventはDLQへ送られるため、処理待ちの保管を目的とした一時停止には使えません。

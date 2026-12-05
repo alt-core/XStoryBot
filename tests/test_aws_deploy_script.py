@@ -199,6 +199,8 @@ sam() {
         self.assertEqual(parameters['ImageUri'], parameters['WebchatImageUri'])
         self.assertEqual(1, result.stderr.count('call:docker:buildx'))
         self.assertIn('--confirm-changeset', result.stdout.split('\0'))
+        for option in ('--tags', '--no-confirm-changeset', '--no-execute-changeset'):
+            self.assertNotIn(option, result.stdout.split('\0'))
         self.assertIn(
             'Key=Name,Option=Equals,Values=/test/sheets', result.stderr)
         self.assertNotIn('--with-decryption', result.stderr)
@@ -215,6 +217,74 @@ sam() {
         self.assertLess(
             result.stderr.index('call:docker:buildx'),
             result.stderr.index('call:sam:deploy'))
+
+    def test_空のstackタグは省略し指定時は元文字列全体を一引数で渡す(self):
+        result = self._run_deploy({'XSBOT_AWS_TAGS': ''})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn('--tags', result.stdout.split('\0'))
+
+        for tags in ('Project=example', 'Project=example  Environment=stg'):
+            with self.subTest(tags=tags):
+                result = self._run_deploy({'XSBOT_AWS_TAGS': tags})
+                self.assertEqual(0, result.returncode, result.stderr)
+                arguments = result.stdout.split('\0')
+                self.assertEqual(1, arguments.count('--tags'))
+                self.assertEqual(tags, arguments[arguments.index('--tags') + 1])
+
+    def test_不正なstackタグはSAM検証を含む外部CLIより前に拒否する(self):
+        invalid_tags = (
+            ' ', 'Project', '=example', 'Project=', 'Project=one=two',
+            'Project=one Project=two', 'Project=example extra',
+            'Project="example"', "Project='example'", r'Project=ex\ample',
+            ' Project=example', 'Project=example ',
+            'Project=example\tEnvironment=stg',
+            'Project=example\nEnvironment=stg',
+        )
+        for tags in invalid_tags:
+            with self.subTest(tags=tags):
+                result = self._run_deploy({'XSBOT_AWS_TAGS': tags})
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn('XSBOT_AWS_TAGS', result.stderr)
+                self.assertNotIn('call:', result.stderr)
+                self.assertEqual('', result.stdout)
+
+    def test_change_setモードの引数とreview後の処理を切り替える(self):
+        mode_options = {
+            '--confirm-changeset', '--no-confirm-changeset',
+            '--no-execute-changeset',
+        }
+        expected_options = {
+            'confirm': {'--confirm-changeset'},
+            'execute': {'--no-confirm-changeset'},
+            'review': {'--no-execute-changeset', '--no-confirm-changeset'},
+        }
+        for mode, expected in expected_options.items():
+            with self.subTest(mode=mode):
+                result = self._run_deploy({'XSBOT_AWS_CHANGE_SET_MODE': mode})
+                self.assertEqual(0, result.returncode, result.stderr)
+                arguments = result.stdout.split('\0')
+                self.assertEqual(expected, mode_options.intersection(arguments))
+                for option in expected:
+                    self.assertEqual(1, arguments.count(option))
+                self.assertEqual(1, result.stderr.count('call:docker:buildx'))
+                build_arguments = next(line for line in result.stderr.splitlines()
+                                       if line.startswith('buildx-args:'))
+                self.assertIn('--push', build_arguments.split())
+                self.assertIn('call:sam:validate', result.stderr)
+                self.assertIn('call:sam:deploy', result.stderr)
+                self.assertLess(result.stderr.index('call:docker:buildx'),
+                                result.stderr.index('call:sam:deploy'))
+                self.assertEqual(mode != 'review',
+                                 'call:aws:cloudformation:describe-stacks' in result.stderr)
+
+    def test_不正なchange_setモードはSAM検証を含む外部CLIより前に拒否する(self):
+        for mode in ('', 'unknown', 'Confirm', 'confirm execute'):
+            with self.subTest(mode=mode):
+                result = self._run_deploy({'XSBOT_AWS_CHANGE_SET_MODE': mode})
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn('XSBOT_AWS_CHANGE_SET_MODE', result.stderr)
+                self.assertNotIn('call:', result.stderr)
+                self.assertEqual('', result.stdout)
 
     def test_false明示は秘密値を要求せず無効化だけを送る(self):
         parameters = self._parameters(self._run_deploy({

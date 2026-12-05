@@ -66,6 +66,38 @@ check_optional_value XSBOT_WEBCHAT_THROTTLE_RATE \
 check_optional_value XSBOT_WEBCHAT_THROTTLE_BURST \
     "${XSBOT_WEBCHAT_THROTTLE_BURST+x}" "${XSBOT_WEBCHAT_THROTTLE_BURST-}"
 
+change_set_mode=${XSBOT_AWS_CHANGE_SET_MODE-confirm}
+case "$change_set_mode" in
+    confirm) confirm_changeset=--confirm-changeset ;;
+    execute|review) confirm_changeset=--no-confirm-changeset ;;
+    *)
+        echo "XSBOT_AWS_CHANGE_SET_MODEにはconfirm、execute、reviewのいずれかを指定してください" >&2
+        exit 1
+        ;;
+esac
+
+# タグは検査の間だけ分割し、SAMには元の文字列を1引数で渡す。
+stack_tags=${XSBOT_AWS_TAGS-}
+if [ -n "$stack_tags" ] && ! (
+    case "$stack_tags" in ' '*|*' '|*[[:cntrl:]]*) exit 1 ;; esac
+    IFS=' '
+    set -f
+    keys=' '
+    for tag in $stack_tags; do
+        case "$tag" in
+            =*|*=|*=*=*|*\"*|*\'*|*\\*) exit 1 ;;
+            *=*) ;;
+            *) exit 1 ;;
+        esac
+        key=${tag%%=*}
+        case "$keys" in *" $key "*) exit 1 ;; esac
+        keys="$keys$key "
+    done
+); then
+    echo "XSBOT_AWS_TAGSは重複しないキー=値を半角スペースで区切って指定してください（引用符・バックスラッシュ不可）" >&2
+    exit 1
+fi
+
 for command_name in aws docker sam; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         echo "必要なコマンドが見つかりません: $command_name" >&2
@@ -178,7 +210,7 @@ set -- sam deploy \
     --region "$AWS_REGION" \
     --image-repository "$repository_uri" \
     --capabilities CAPABILITY_IAM \
-    --confirm-changeset \
+    "$confirm_changeset" \
     --no-fail-on-empty-changeset \
     --parameter-overrides \
         "ParameterKey=ImageUri,ParameterValue=$image_uri" \
@@ -236,7 +268,18 @@ if [ "${XSBOT_WEBCHAT_THROTTLE_BURST+x}" = x ]; then
         "ParameterKey=WebchatThrottleBurst,ParameterValue=$XSBOT_WEBCHAT_THROTTLE_BURST"
 fi
 
+if [ "$change_set_mode" = review ]; then
+    set -- "$@" --no-execute-changeset
+fi
+if [ -n "$stack_tags" ]; then
+    set -- "$@" --tags "$stack_tags"
+fi
+
 "$@"
+
+if [ "$change_set_mode" = review ]; then
+    exit 0
+fi
 
 aws cloudformation describe-stacks \
     --region "$AWS_REGION" \
