@@ -497,7 +497,7 @@ button, a, .composer { touch-action: manipulation; }
   object-fit: contain;
 }
 
-/* 画像は枠の中で「全体」と「拡大」を切り替える。指の操作はページへ渡さず、移動は自前で行う。 */
+/* 画像は枠の中で「全体」と「拡大」を切り替え、指とホイールのスクロールは拡大中だけ許可する。 */
 .image-zoom {
   position: relative;
   display: flex;
@@ -510,6 +510,15 @@ button, a, .composer { touch-action: manipulation; }
 }
 
 .image-zoom:focus { outline: none; }
+
+.image-zoom.is-zoomed {
+  overflow: auto;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+}
+
+.image-zoom.is-zoomed::-webkit-scrollbar { display: none; }
 
 .image-zoom > img {
   display: block;

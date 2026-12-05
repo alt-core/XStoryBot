@@ -239,14 +239,14 @@ export const anchoredScroll = ({ fraction, offset, size, view }) => (
 const ZOOM_KEY_STEPS = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
-const WHEEL_UNITS = [1, 40, 400];
 
 // 画像の拡大表示の「全体」と「拡大」を、押す・2本指・Ctrl＋ホイール・＋／−で切り替える。
-// 拡大中の移動は、指やマウスを動かした分だけ動かして離したら止める(慣性を付けない)。
+// 拡大中、指とホイールの移動はブラウザーへ任せ、マウスのドラッグは自前で動かす。
 export const createImageZoomController = ({
   apply,
   getScroll,
   setScroll,
+  scrollByKey,
   isReady = () => true,
   now = () => performance.now(),
   quietMs = 350,
@@ -254,12 +254,14 @@ export const createImageZoomController = ({
   wheelIntervalMs = 450,
   pinchIn = 1.18,
   pinchOut = 0.85,
-  keyStep = 40,
 }) => {
   let level = 'fit';
   let changedAt = now();
   let press = null;
   let pinch = null;
+  // ピンチ計算を終えた後も、最後の1本を離すまでは画像clickを数えない。
+  let multiTouch = false;
+  let pinchEndedAt = -Infinity;
   let wheelAt = -Infinity;
 
   const set = (next, point = null) => {
@@ -291,7 +293,8 @@ export const createImageZoomController = ({
     level: () => level,
     toggle,
     // 画像を押した。押してから動かした場合は押したことにしない。
-    pressImage: (point) => !press?.moved && toggle(point),
+    pressImage: (point) => !multiTouch && now() - pinchEndedAt >= quietMs
+      && !press?.moved && toggle(point),
     pressMoved: () => Boolean(press?.moved),
 
     pointerDown({ pointerId, x, y, isPrimary = true, pointerType = 'mouse', button = 0 }) {
@@ -303,7 +306,7 @@ export const createImageZoomController = ({
         }
         return;
       }
-      const canPan = level === 'zoom' && (pointerType !== 'mouse' || button === 0);
+      const canPan = level === 'zoom' && pointerType === 'mouse' && button === 0;
       press = { pointerId, x, y, moved: false, ended: false, canPan };
     },
     pointerMove({ pointerId, x, y }) {
@@ -323,9 +326,11 @@ export const createImageZoomController = ({
       press.y = y + (target.top - actual.top);
       return true;
     },
-    pointerEnd(pointerId) {
+    pointerEnd(pointerId, canceled = false) {
       if (!press || press.pointerId !== pointerId || press.ended) return false;
       const panned = press.moved && press.canPan;
+      // ブラウザーが指の移動を引き取ると、移動量を受け取る前にcancelされることがある。
+      if (canceled) press.moved = true;
       press.ended = true;
       press.canPan = false;
       return panned;
@@ -333,10 +338,13 @@ export const createImageZoomController = ({
 
     // 2本指は、指の間隔が広がるか狭まったところで、1回の操作につき1段だけ切り替える。
     touchStart(points) {
-      if (points.length >= 2 && !pinch) pinch = { gap: gap(points), done: false };
+      if (points.length < 2) return;
+      multiTouch = true;
+      if (!pinch) pinch = { gap: gap(points), done: false };
     },
     touchMove(points) {
       if (points.length < 2) return false;
+      multiTouch = true;
       if (!pinch) pinch = { gap: gap(points), done: false };
       if (!pinch.done && pinch.gap > 0) {
         const scale = gap(points) / pinch.gap;
@@ -348,26 +356,23 @@ export const createImageZoomController = ({
     },
     touchEnd(remaining) {
       if (remaining < 2) pinch = null;
+      if (remaining === 0 && multiTouch) {
+        multiTouch = false;
+        pinchEndedAt = now();
+      }
     },
 
-    // Ctrl＋ホイール(トラックパッドのピンチを含む)は、間をあけずに続く一連を1回の操作として1段切り替える。
-    // Ctrlなしのホイールは、拡大中だけ画像を動かす。
-    wheel({ ctrlKey, shiftKey = false, deltaX = 0, deltaY = 0, deltaMode = 0 }, point = null) {
-      if (ctrlKey) {
-        const fresh = now() - wheelAt >= wheelIntervalMs;
-        wheelAt = now();
-        if (fresh && deltaY !== 0) set(deltaY < 0 ? 'zoom' : 'fit', point);
-        return true;
-      }
-      if (level !== 'zoom') return false;
-      const unit = WHEEL_UNITS[deltaMode] ?? 1;
-      if (shiftKey && deltaX === 0) pan(deltaY * unit, 0);
-      else pan(deltaX * unit, deltaY * unit);
+    // Ctrl＋ホイール(トラックパッドのピンチを含む)は、成功した切替から一定時間待つ。
+    // Ctrlなしのホイールは扱わず、拡大中の枠のスクロールとしてブラウザーへ任せる。
+    wheel({ ctrlKey, deltaY = 0 }, point = null) {
+      if (!ctrlKey) return false;
+      const fresh = now() - wheelAt >= wheelIntervalMs;
+      if (fresh && deltaY !== 0 && set(deltaY < 0 ? 'zoom' : 'fit', point)) wheelAt = now();
       return true;
     },
 
     // ＋／−で切り替え、拡大中は矢印キーで動かす。ブラウザーの拡大(Ctrl等との組合せ)は奪わない。
-    key({ key, ctrlKey = false, metaKey = false, altKey = false }) {
+    key({ key, repeat = false, ctrlKey = false, metaKey = false, altKey = false }) {
       if (ctrlKey || metaKey || altKey) return false;
       if (key === '+' || key === '=') {
         set('zoom');
@@ -379,7 +384,7 @@ export const createImageZoomController = ({
       }
       const step = ZOOM_KEY_STEPS[key];
       if (!step || level !== 'zoom') return false;
-      pan(step[0] * keyStep, step[1] * keyStep);
+      scrollByKey(step[0], step[1], repeat);
       return true;
     },
   };

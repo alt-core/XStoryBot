@@ -131,14 +131,53 @@ async function runViewport(width, height) {
     // 拡大表示の画像は、押すと全体の2倍になり、押した点が枠の同じ位置に残る。
     const zoomFrame = zoom.querySelector('.image-zoom');
     const zoomImage = zoomFrame.querySelector('img');
+    const imageAnimations = () => zoomImage.getAnimations?.() || [];
+    const isMoving = animation => animation.pending || animation.playState === 'running';
+    const waitImageMotion = async () => {
+      await new Promise(resolve => frame.contentWindow.requestAnimationFrame(resolve));
+      await waitFor(() => !imageAnimations().some(isMoving), '画像の切替アニメーションが終わりません');
+    };
+    const reducedMotion = frame.contentWindow.matchMedia('(prefers-reduced-motion: reduce)').matches;
     assert(frame.contentWindow.getComputedStyle(zoomFrame).touchAction === 'none',
-      '拡大表示の指の操作がページへ渡ります');
+      '全体表示の指の操作がページへ渡ります');
     const fit = rect(zoomImage);
     const pressAt = { clientX: fit.left + fit.width * 0.25, clientY: fit.top + fit.height * 0.5 };
     const pressImage = () => zoomImage.dispatchEvent(
       new frame.contentWindow.MouseEvent('click', { bubbles: true, ...pressAt }));
+    // 実DOMのlistenerへ接触列を渡し、別要素で始まった指を混ぜても状態を残さない。
+    const touch = (target, type, touches) => {
+      const event = new frame.contentWindow.Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'touches', { value: touches });
+      target.dispatchEvent(event);
+      return event;
+    };
+    const outside = { target: doc.body, clientX: 0, clientY: 0 };
+    const first = { target: zoomImage, ...pressAt };
+    const second = { target: zoomFrame, clientX: pressAt.clientX + 100, clientY: pressAt.clientY };
+    assert(!touch(zoomImage, 'touchstart', [outside, first]).defaultPrevented,
+      '外側の指を画像内の2本指として扱いました');
+    assert(!touch(zoomImage, 'touchmove', [outside, first]).defaultPrevented,
+      '外側の指で通常の指移動を止めました');
+    touch(zoomImage, 'touchend', [outside]);
+    assert(touch(zoomImage, 'touchstart', [outside, first, second]).defaultPrevented,
+      '異なる配下要素の2本指を認識しません');
+    touch(zoomImage, 'touchmove', [outside, first, { ...second, clientX: second.clientX + 20 }]);
+    assert(zoom.querySelector('.media-viewer-zoom').getAttribute('aria-pressed') === 'true',
+      '外側の指を混ぜるとピンチの座標がずれます');
+    touch(zoomImage, 'touchend', [outside, second]);
+    touch(zoomFrame, 'touchcancel', [outside]);
+    touch(doc.body, 'touchend', []);
+    zoom.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', { key: '-' }));
     await new Promise(resolve => setTimeout(resolve, 400));
+    touch(zoomImage, 'touchstart', [first]);
+    touch(zoomImage, 'touchend', []);
     pressImage();
+    // 直後の2回目は、アニメーションの完了時間や端末の速さに依存させず確認する。
+    pressImage();
+    assert(zoom.querySelector('.media-viewer-zoom').getAttribute('aria-pressed') === 'true',
+      '切り替えた直後の押しで戻りました');
+    if (reducedMotion) assert(!imageAnimations().some(isMoving), '動きを減らす設定でも拡大をアニメーションしています');
+    await waitImageMotion();
     const zoomed = rect(zoomImage);
     assert(Math.abs(zoomed.width - fit.width * 2) <= 1 && Math.abs(zoomed.height - fit.height * 2) <= 1,
       `画像を押しても2倍になりません: ${fit.width}→${zoomed.width}`);
@@ -146,10 +185,20 @@ async function runViewport(width, height) {
       '押した点が拡大後に同じ位置へ残りません');
     assert(zoom.querySelector('.media-viewer-zoom').getAttribute('aria-pressed') === 'true',
       '拡大ボタンの状態が変わりません');
-    pressImage();
-    assert(Math.abs(rect(zoomImage).width - zoomed.width) <= 1, '切り替えた直後の押しで戻りました');
-    // 画像を移動してから画面の縦横を変えても、倍率と見ていた箇所を保つ。
+    const touchAction = frame.contentWindow.getComputedStyle(zoomFrame).touchAction;
+    assert(touchAction.includes('pan-x') && touchAction.includes('pan-y'),
+    '拡大中にブラウザーの縦横パンが許可されていません');
+    // 矢印は実際の表示枠の6割を移動する。native smoothの途中では到達位置を断定しない。
+    const arrowFrom = zoomFrame.scrollLeft;
+    const arrowTarget = Math.min(zoomFrame.scrollWidth - zoomFrame.clientWidth,
+      arrowFrom + zoomFrame.clientWidth * 0.6);
+    assert(arrowTarget > arrowFrom + 1, '矢印移動を検証する横幅がありません');
     zoom.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    if (reducedMotion) assert(Math.abs(zoomFrame.scrollLeft - arrowTarget) <= 1,
+      '動きを減らす設定でも矢印の移動が即時に完了しません');
+    await waitFor(() => Math.abs(zoomFrame.scrollLeft - arrowTarget) <= 1,
+      `矢印が表示枠の6割を移動しません: ${arrowFrom}→${zoomFrame.scrollLeft}、期待${arrowTarget}`);
+    // 画像を移動してから画面の縦横を変えても、倍率と見ていた箇所を保つ。
     const viewedX = () => {
       const box = rect(zoomFrame);
       const image = rect(zoomImage);
@@ -169,6 +218,19 @@ async function runViewport(width, height) {
       `画面を${w}×${h}に変えた後、拡大が全体表示の2倍になりません`);
       assert(Math.abs(viewedX() - beforeResize) <= 0.01, '画面の縦横を変えると閲覧位置がずれます');
     }
+    // 縮小中のresizeでも演出を止め、全体表示の位置へ確実に戻す。
+    zoom.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', { key: '-' }));
+    const shrinking = imageAnimations().filter(isMoving);
+    if (reducedMotion) assert(shrinking.length === 0, '動きを減らす設定でも縮小をアニメーションしています');
+    else if (typeof zoomImage.animate === 'function') assert(shrinking.length > 0, '縮小の切替アニメーションがありません');
+    frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('resize'));
+    assert(shrinking.every(animation => !isMoving(animation)), 'resizeで画像の切替アニメーションが止まりません');
+    await waitImageMotion();
+    await waitFor(() => Math.abs(rect(zoomImage).width - fit.width) <= 1
+      && Math.abs(rect(zoomImage).height - fit.height) <= 1,
+    'resize後に画像の全体表示へ戻りません');
+    assert(zoomFrame.scrollLeft === 0 && zoomFrame.scrollTop === 0,
+      '全体表示へ戻しても拡大中のスクロール位置が残ります');
     doc.querySelector('#media-viewer-close').click();
     let child = await openLiff();
     const count = () => JSON.parse(JSON.parse(child.querySelector('#events').textContent)[0]).count;
@@ -203,7 +265,7 @@ async function runViewport(width, height) {
     doc.querySelector('#richmenu-toggle').click();
     assert(!doc.querySelector('#richmenu').hidden, '復元したメニューを開けません');
     checkLayout();
-    results.push(`${width}×${height}: 本文${contentWidth.toFixed(1)}px、画像の2倍拡大と回転後の追従、メニュー→LIFF→同期・発話→再表示・保存、はみ出しなし`);
+    results.push(`${width}×${height}: 本文${contentWidth.toFixed(1)}px、画像の2倍拡大・矢印6割・回転追従・演出停止${reducedMotion ? '・動き軽減' : ''}、メニュー→LIFF→同期・発話→再表示・保存、はみ出しなし`);
     resultElement.textContent = `確認中\n${results.join('\n')}`;
   } finally {
     frame.remove();
